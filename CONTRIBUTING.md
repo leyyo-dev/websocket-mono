@@ -1,0 +1,49 @@
+# Contributing
+
+Leyyo monorepo of the WebSocket server (the leyyo `prv` and `mon` rules). The base package of the
+`ws` area, `@leyyo/websocket` (the contract, the server, the handlers and the shared provider
+tests), lives in `workspaces/base`; every provider lives in `workspaces/{role}` and is published
+as `@leyyo/websocket-{role}`. The root `workspaces` field lists them in build order. The design
+and its decisions are in `docs/design.md`, the later phases in `docs/todo.md`. The developer tools
+(bump, commit, publish, banner, generate) come from the global leyyo CLI
+(`npm i -g @leyyo/cli-runner`); nothing a CI runs needs it.
+
+| Folder                | Package                     | Role                                   |
+| --------------------- | --------------------------- | -------------------------------------- |
+| `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, handlers, server, suite |
+| `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider`, on the ws library     |
+| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider`, on Socket.IO       |
+
+## Dependencies
+
+- `@leyyo/core` and `@leyyo/server` come from the registry (leyyo/common-mono and
+  leyyo/server-mono publish them). They are peer dependencies of every package, and dev
+  dependencies for its own tests; `@leyyo/websocket` is linked from `workspaces/base` (`"*"`).
+- Connections come in on the port of the `http-server` provider, through its upgrades
+  (`HttpServerProvider.addUpgrade` of `@leyyo/server`); the `ws` area requires `http-server`.
+- The library of a provider is installed by that provider only and re-exported from it.
+  `@leyyo/server-node` is a dev dependency of the providers, for their tests.
+- Inside this repository packages resolve to their source through the `@leyyo/websocket-mono`
+  condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
+  Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.
+
+## Code
+
+English, JSDoc on every export, `.ts` extensions in relative imports, `import type`, full
+strictness, no `any`, standard TC39 decorators, `@leyyo/core` imported first. FQNs come from each
+package's `src/fqn.ts` (`FQN.of('X')`, prefix `leyyo.websocket`).
+
+## Tests
+
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
+  (`[1.1.2] ...`).
+- Every provider runs the shared provider tests: `wsSuite` of `@leyyo/websocket/testing`, on a
+  real port with the provider's own client.
+- Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
+
+## Before committing
+
+`npm run check` must pass. Every commit raises the version, the same in every workspace:
+`leyyo commit "<message>"` raises the build number when needed (`leyyo bump minor` and the like
+for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit whose version is not
+greater than the one in `HEAD`.

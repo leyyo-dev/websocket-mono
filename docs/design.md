@@ -1,0 +1,119 @@
+# Design
+
+The WebSocket server of the Leyyo platform: the `ws` area of the leyyo `prv` rules, its base
+package and its providers. Decided on 2026-11-06.
+
+## Packages
+
+| Folder                | Package                     | Role                                                  |
+| --------------------- | --------------------------- | ----------------------------------------------------- |
+| `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, the handlers, the server, the suite    |
+| `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider` on the `ws` library                   |
+| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket transport) |
+
+- The area is `ws` (fixed by `@leyyo/core`); the package prefix is `websocket-`.
+- Two providers that differ (prv.4.1): `ws` speaks plain WebSocket frames, Socket.IO its own
+  protocol (events, acknowledgements). The base class is shaped by neither.
+- uWebSockets.js is not a provider: it is not on npm and opens its own server, so it cannot share
+  the port of the `http-server` provider.
+
+## Sharing the port
+
+The `ws` area `requires: ['http-server']`: WebSocket connections come in on the HTTP server's
+port, through the HTTP upgrade.
+
+- `HttpServerProvider` of `@leyyo/server` gets `supportsUpgrade` and
+  `addUpgrade({ path, handle })`. The node, express and fastify providers listen to the `upgrade`
+  event of their `http.Server` and pass it to the handler of the path; an upgrade of another path
+  is answered with 404 and closed. Function platforms (AWS, Azure, GCP) and the memory provider
+  do not support it, so a `ws` provider on them fails at start (prv.2.7).
+- The `ws` provider never touches the HTTP provider's `native`.
+
+## Setup
+
+```ts
+FastifyProvider.create().fastify({}).http({ port: 8040, contextPath: 'orders-api' }).attach();
+WsLibProvider.create().wsLib({ perMessageDeflate: false }).ws({ path: '/ws' }).attach();
+// or
+SocketIoProvider.create().socketIo({ pingTimeout: 20_000 }).ws({ path: '/ws' }).attach();
+```
+
+The `ws` library's method is `.wsLib(...)`, because `.ws(...)` is the area's method (prv.7.3).
+
+Leyyo options (`.ws(...)`), the same type for every provider:
+
+| Option            | Default | Meaning                                                |
+| ----------------- | ------- | ------------------------------------------------------ |
+| `path`            | `/ws`   | below the HTTP server's context path: `/orders-api/ws` |
+| `maxPayloadBytes` | 1 MB    | a larger message closes the connection (1009)          |
+| `allowedOrigins`  | any     | the `Origin` values a browser may connect from         |
+| `pingIntervalMs`  | 30 000  | heartbeat; a connection that misses one is closed      |
+
+Options of the library that Leyyo owns are overridden, with a warning at start: `ws`'s
+`server`, `port`, `noServer`, `path`, `maxPayload`; Socket.IO's `path`, `transports` (websocket
+only), `maxHttpBufferSize`, `cors`, `pingInterval`.
+
+## Messages
+
+On the wire, the `ws` provider uses JSON text frames; a frame that is not one (not JSON, binary,
+no `type`) is answered with an `error` message of `InvalidMessageError`:
+
+```jsonc
+{ "type": "orders.create", "id": "7", "data": { ... } }        // client → server
+{ "type": "orders.create", "replyTo": "7", "data": { ... } }   // the answer, when `id` was given
+{ "type": "error", "replyTo": "7", "data": { "name": "RecordNotFoundError", "message": "...", "params": { ... } } }
+{ "type": "orders.changed", "data": { ... } }                  // server → client, unasked
+```
+
+Socket.IO carries the same three parts natively: the event name is `type`, the first argument
+`data`, the acknowledgement callback the answer. The acknowledgement gets `{ data }` or `{ error: { name, message,
+params } }`. Socket.IO carries no close codes: its clients only see that the connection closed. Errors are told apart by `name` only (no codes).
+
+## Handlers
+
+```ts
+@WsController()
+export class OrderSocket {
+  @OnMessage('orders.create')
+  create(@Input() input: CreateOrder): Promise<Order> { ... }
+
+  @OnConnect()
+  joined(): void { asl.get(WS_CONNECTION).join('orders'); }
+
+  @OnDisconnect()
+  left(): void { ... }
+}
+```
+
+- The area's classes are `WsProvider` and `WsSetup` (prv.2.2); the providers are `WsLibProvider`
+  (tech `ws-lib`) and `SocketIoProvider` (tech `socket-io`).
+- `@WsController` is the host of the `ws` context (stereotype `ws-controller`, suffix `socket`);
+  `@OnMessage(type)` its endpoint. Each method is compiled once with `compileHandler`, so input
+  pipes, validation, middleware of the `ws` context (security too), output views and duration
+  limits work as in HTTP.
+- A message type is dotted kebab-case (`orders.create`); one type has one handler in the process
+  (`leyyo.websocket.duplicate-message`). `error` is reserved.
+- A message without a handler is answered with `MessageNotFoundError`; a frame that is not JSON
+  of the shape above with `InvalidMessageError`; neither closes the connection.
+- Contexts (the leyyo `ctx` rules): a connection runs in a context of kind `ws`, opened at the
+  upgrade, with the correlation id of the upgrade request's headers or a new one. Each message
+  runs in `asl.fork('ws', ...)` of it: the connection's values, its own id. `@OnConnect` runs in
+  the connection's context, so values it sets (the user) reach every message.
+- `WS_CONNECTION` (a token) holds the running connection: `id`, `headers` and `query` of the
+  upgrade, `ip`, `send(type, data)`, `close(code?, reason?)`, `join(room)`, `leave(room)`.
+
+## Sending
+
+`wsServer` sends from anywhere in the process: `wsServer.send(connectionId, type, data)`,
+`wsServer.broadcast(type, data)`, `wsServer.toRoom(room, type, data)`. Rooms and connections are
+those of this pod; sending across pods (through a broker) is a later phase.
+
+## Lifecycle
+
+`WsServerHost` mounts the handlers and registers the upgrade on `@OnReady`; on `@OnDrain` it
+stops taking connections and closes the open ones with 1001 (going away).
+
+## Tests
+
+`wsSuite` of `@leyyo/websocket/testing`: every provider runs it on a real port with the node
+HTTP provider of `@leyyo/server-node` (dev dependency).

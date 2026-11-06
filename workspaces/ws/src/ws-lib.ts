@@ -1,0 +1,208 @@
+import type { IncomingMessage } from 'node:http';
+import { logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
+import type { HttpServerProvider } from '@leyyo/server';
+import {
+  handshakeOf,
+  InvalidMessageError,
+  WsProvider,
+  WsSetup,
+  type WsAnswer,
+  type WsInbound,
+  type WsSessions,
+  type WsSetupOptions,
+} from '@leyyo/websocket';
+import { WebSocket, WebSocketServer, type RawData, type ServerOptions } from 'ws';
+
+/** Options of `.wsLib(...)`: those of the ws library's server. */
+export type WsLibOptions = ServerOptions;
+
+/** Options a ws server setup collects. */
+export interface WsLibSetupOptions extends WsSetupOptions {
+  readonly wsLib?: WsLibOptions;
+}
+
+/** The setup of a ws server: `.wsLib(...)`, `.ws(...)`, `.attach()`. */
+export class WsLibSetup extends WsSetup<WsLibProvider, WsLibSetupOptions> {
+  /** The ws library's own options. */
+  wsLib(options: WsLibOptions): this {
+    return this.set('wsLib', options);
+  }
+}
+
+/** Options of the ws library that Leyyo owns; given ones are overridden, with a warning. */
+const OWNED = ['server', 'port', 'host', 'noServer', 'path', 'maxPayload'] as const;
+
+/**
+ * A frame of the client. Frames of the server have `type` and `data`, and `replyTo` when they
+ * answer one with an `id`; an error is of type `error`, its data the public error.
+ */
+interface Frame {
+  readonly type: string;
+  readonly id?: string | number;
+  readonly data?: unknown;
+}
+
+const isFrame = (value: unknown): value is Frame => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const { type, id } = value as Record<string, unknown>;
+  return (
+    typeof type === 'string' &&
+    (id === undefined || typeof id === 'string' || typeof id === 'number')
+  );
+};
+
+/** The text of a frame: the server keeps frames as Node buffers. */
+const textOf = (raw: RawData): string =>
+  Array.isArray(raw)
+    ? Buffer.concat(raw).toString('utf8')
+    : Buffer.isBuffer(raw)
+      ? raw.toString('utf8')
+      : new TextDecoder().decode(raw);
+
+/**
+ * Serves the message handlers of `@leyyo/websocket` with the ws library, on the port of the HTTP
+ * server: `WsLibProvider.create().wsLib({ perMessageDeflate: false }).ws({ path: '/ws' }).attach()`.
+ * Messages are JSON text frames (`type`, `id`, `data`); `native` is the ws server.
+ */
+export class WsLibProvider extends WsProvider<WebSocketServer> {
+  readonly native: WebSocketServer;
+  #heartbeat: NodeJS.Timeout | undefined;
+  readonly #alive = new WeakSet<WebSocket>();
+
+  /** The setup of a ws server: `.wsLib(...)`, `.ws(...)`, `.attach()`. */
+  static create(name?: string): WsLibSetup {
+    const factory: ProviderFactory<WsLibProvider, WsLibSetupOptions> = (o, n) =>
+      new WsLibProvider(n, o);
+    return new WsLibSetup(name, factory);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<WsLibSetupOptions>) {
+    super('ws-lib', name, options.ws);
+    const given = options.wsLib ?? {};
+    const overridden = OWNED.filter((key) => given[key] !== undefined);
+    if (overridden.length > 0) {
+      logger
+        .named('leyyo.websocket.WsLibProvider')
+        .warn('ws options are overridden by the leyyo ws options', { options: overridden });
+    }
+    this.native = new WebSocketServer({
+      ...given,
+      noServer: true,
+      server: undefined,
+      port: undefined,
+      host: undefined,
+      path: undefined,
+      maxPayload: this.maxPayloadBytes,
+    });
+  }
+
+  /** Takes the upgrades of `fullPath` and starts the heartbeat. */
+  start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
+    http.addUpgrade({
+      path: fullPath,
+      handle: (request, socket, head) => {
+        if (!this.isOriginAllowed(request.headers.origin)) {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        this.native.handleUpgrade(request, socket, head, (client) => {
+          this.#accept(client, request, sessions);
+        });
+      },
+    });
+    this.#heartbeat = setInterval(() => {
+      this.#beat();
+    }, this.pingIntervalMs);
+    this.#heartbeat.unref();
+  }
+
+  /** Stops the heartbeat and the ws server. */
+  async close(): Promise<void> {
+    clearInterval(this.#heartbeat);
+    this.#heartbeat = undefined;
+    await new Promise<void>((resolve) => {
+      this.native.close(() => {
+        resolve();
+      });
+    });
+  }
+
+  #accept(client: WebSocket, request: IncomingMessage, sessions: WsSessions): void {
+    this.#alive.add(client);
+    client.on('pong', () => {
+      this.#alive.add(client);
+    });
+    const send = (frame: Record<string, unknown>): void => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(JSON.stringify(frame));
+      }
+    };
+    const session = sessions.open(
+      {
+        send: (type, data) => {
+          send({ type, data });
+        },
+        close: (code, reason) => {
+          client.close(code ?? 1000, reason);
+        },
+      },
+      handshakeOf(request),
+    );
+    client.on('message', (raw, isBinary) => {
+      const message = this.#read(raw, isBinary, send);
+      if (message !== undefined) {
+        session.receive(message);
+      }
+    });
+    client.on('close', (code, reason) => {
+      session.closed(code, reason.toString());
+    });
+  }
+
+  /** The message of a frame; a frame that is not one is answered with `InvalidMessageError`. */
+  #read(
+    raw: RawData,
+    isBinary: boolean,
+    send: (frame: Record<string, unknown>) => void,
+  ): WsInbound | undefined {
+    let frame: unknown;
+    try {
+      frame = isBinary ? undefined : JSON.parse(textOf(raw));
+    } catch {
+      frame = undefined;
+    }
+    if (!isFrame(frame)) {
+      send({ type: 'error', data: toErrorResult(new InvalidMessageError()).body });
+      return undefined;
+    }
+    const { type, id, data } = frame;
+    if (id === undefined) {
+      return { type, data };
+    }
+    return {
+      type,
+      data,
+      answer: (answer: WsAnswer) => {
+        send(
+          'error' in answer
+            ? { type: 'error', replyTo: id, data: answer.error }
+            : { type, replyTo: id, data: answer.data },
+        );
+      },
+    };
+  }
+
+  /** Closes the connections that missed the last ping, and pings the others. */
+  #beat(): void {
+    for (const client of this.native.clients) {
+      if (!this.#alive.has(client)) {
+        client.terminate();
+        continue;
+      }
+      this.#alive.delete(client);
+      client.ping();
+    }
+  }
+}

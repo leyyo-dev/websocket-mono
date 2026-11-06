@@ -1,0 +1,141 @@
+import { logger, type ProviderFactory } from '@leyyo/core';
+import type { HttpServerProvider } from '@leyyo/server';
+import {
+  handshakeOf,
+  WsProvider,
+  WsSetup,
+  type WsAnswer,
+  type WsSessions,
+  type WsSetupOptions,
+} from '@leyyo/websocket';
+import { Server as Engine } from 'engine.io';
+import { Server, type ServerOptions, type Socket } from 'socket.io';
+
+/** Options of `.socketIo(...)`: those of the Socket.IO server. */
+export type SocketIoOptions = Partial<ServerOptions>;
+
+/** Options a Socket.IO server setup collects. */
+export interface SocketIoSetupOptions extends WsSetupOptions {
+  readonly socketIo?: SocketIoOptions;
+}
+
+/** The setup of a Socket.IO server: `.socketIo(...)`, `.ws(...)`, `.attach()`. */
+export class SocketIoSetup extends WsSetup<SocketIoProvider, SocketIoSetupOptions> {
+  /** Socket.IO's own options. */
+  socketIo(options: SocketIoOptions): this {
+    return this.set('socketIo', options);
+  }
+}
+
+/** Options of Socket.IO that Leyyo owns; given ones are overridden, with a warning. */
+const OWNED = [
+  'path',
+  'transports',
+  'maxHttpBufferSize',
+  'cors',
+  'pingInterval',
+  'allowRequest',
+  'serveClient',
+] as const;
+
+/** The code a Socket.IO connection reports when it closed: it carries none of its own. */
+const NO_STATUS = 1005;
+
+/**
+ * Serves the message handlers of `@leyyo/websocket` with Socket.IO, on the port of the HTTP
+ * server: `SocketIoProvider.create().socketIo({ pingTimeout }).ws({ path: '/ws' }).attach()`.
+ * An event is a message: its name the type, its first argument the data, its acknowledgement the
+ * answer (`{ data }` or `{ error }`). Only the websocket transport is served (no long polling);
+ * close codes do not reach Socket.IO clients. `native` is the Socket.IO server.
+ */
+export class SocketIoProvider extends WsProvider<Server> {
+  readonly native: Server;
+  readonly #options: SocketIoOptions;
+
+  /** The setup of a Socket.IO server: `.socketIo(...)`, `.ws(...)`, `.attach()`. */
+  static create(name?: string): SocketIoSetup {
+    const factory: ProviderFactory<SocketIoProvider, SocketIoSetupOptions> = (o, n) =>
+      new SocketIoProvider(n, o);
+    return new SocketIoSetup(name, factory);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<SocketIoSetupOptions>) {
+    super('socket-io', name, options.ws);
+    const given = options.socketIo ?? {};
+    const overridden = OWNED.filter((key) => given[key] !== undefined);
+    if (overridden.length > 0) {
+      logger
+        .named('leyyo.websocket.SocketIoProvider')
+        .warn('socket.io options are overridden by the leyyo ws options', {
+          options: overridden,
+        });
+    }
+    this.#options = {
+      ...given,
+      serveClient: false,
+      transports: ['websocket'],
+      maxHttpBufferSize: this.maxPayloadBytes,
+      pingInterval: this.pingIntervalMs,
+      allowRequest: (request, done) => {
+        const isAllowed = this.isOriginAllowed(request.headers.origin);
+        done(isAllowed ? null : 'origin not allowed', isAllowed);
+      },
+    };
+    this.native = new Server(this.#options);
+  }
+
+  /** Takes the upgrades of `fullPath` (Socket.IO clients add a trailing slash). */
+  start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
+    const engine = new Engine(this.#options);
+    this.native.bind(engine);
+    this.native.on('connection', (socket) => {
+      this.#accept(socket, sessions);
+    });
+    for (const path of [fullPath, `${fullPath}/`]) {
+      http.addUpgrade({
+        path,
+        handle: (request, socket, head) => {
+          engine.handleUpgrade(request, socket, head);
+        },
+      });
+    }
+  }
+
+  /** Stops the Socket.IO server. */
+  async close(): Promise<void> {
+    await this.native.close();
+  }
+
+  #accept(socket: Socket, sessions: WsSessions): void {
+    const session = sessions.open(
+      {
+        send: (type, data) => {
+          socket.emit(type, data);
+        },
+        close: () => {
+          socket.disconnect(true);
+        },
+      },
+      handshakeOf(socket.request),
+    );
+    socket.onAny((type: string, ...args: unknown[]) => {
+      const last = args.at(-1);
+      const ack = typeof last === 'function' ? (last as (answer: unknown) => void) : undefined;
+      const data = ack === undefined || args.length > 1 ? args[0] : undefined;
+      session.receive({
+        type,
+        data,
+        ...(ack === undefined
+          ? {}
+          : {
+              answer: (answer: WsAnswer) => {
+                ack(answer);
+              },
+            }),
+      });
+    });
+    socket.on('disconnect', (reason) => {
+      session.closed(NO_STATUS, reason);
+    });
+  }
+}

@@ -1,0 +1,419 @@
+import { randomUUID } from 'node:crypto';
+import {
+  asl,
+  builtin,
+  compileHandler,
+  correlation,
+  defineEndpoint,
+  defineHost,
+  Injectable,
+  logger,
+  OnDrain,
+  OnReady,
+  provider,
+  registry,
+  setupError,
+  stereotypes,
+  toErrorResult,
+  token,
+  type AnyClass,
+  type CompileOptions,
+  type HandlerPlan,
+  type InvokeResult,
+} from '@leyyo/core';
+import { HttpServerProvider } from '@leyyo/server';
+import { MessageNotFoundError } from './errors.ts';
+import {
+  WsProvider,
+  type WsAnswer,
+  type WsHandshake,
+  type WsInbound,
+  type WsSession,
+  type WsSessions,
+  type WsSocket,
+} from './provider.ts';
+
+/** An open connection, for handlers (`asl.get(WS_CONNECTION)`) and for sending. */
+export interface WsConnection {
+  /** Unique in the process. */
+  readonly id: string;
+  /** The upgrade request the connection came in with. */
+  readonly handshake: WsHandshake;
+  /** The rooms it is in. */
+  readonly rooms: ReadonlySet<string>;
+  /** Sends a message the client did not ask for. */
+  send(type: string, data: unknown): void;
+  /** Closes the connection; 1000 (normal) by default. */
+  close(code?: number, reason?: string): void;
+  /** Puts it in a room of this process, for `wsServer.toRoom`. */
+  join(room: string): void;
+  leave(room: string): void;
+}
+
+/** The connection of the running handler; set for the whole connection and its messages. */
+export const WS_CONNECTION = token<WsConnection>('leyyo.websocket.Connection');
+
+declare module '@leyyo/core' {
+  interface StereotypeMap {
+    'ws-controller': true;
+  }
+}
+
+// The registry is global and tests load this module again; the kind is defined once.
+if (!stereotypes.has('ws-controller')) {
+  stereotypes.define('ws-controller', {
+    description: 'A class that takes WebSocket messages',
+    suffix: 'socket',
+    overrides: ['service', 'host'],
+  });
+}
+
+const TYPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$/;
+
+const controllerDef = builtin('leyyo.websocket.WsController', () =>
+  defineHost({
+    fqn: 'leyyo.websocket.WsController',
+    context: 'ws',
+    stereotype: 'ws-controller',
+  }),
+);
+
+const messageDef = builtin('leyyo.websocket.OnMessage', () =>
+  defineEndpoint<string>({
+    fqn: 'leyyo.websocket.OnMessage',
+    context: 'ws',
+    validate: (type) => {
+      if (!TYPE.test(type) || type === 'error') {
+        throw setupError(
+          'leyyo.websocket.invalid-type',
+          `A message type is dotted kebab-case such as 'orders.create', and never 'error': '${type}'`,
+          { type },
+        );
+      }
+    },
+  }),
+);
+
+const connectDef = builtin('leyyo.websocket.OnConnect', () =>
+  defineEndpoint({ fqn: 'leyyo.websocket.OnConnect', context: 'ws' }),
+);
+
+const disconnectDef = builtin('leyyo.websocket.OnDisconnect', () =>
+  defineEndpoint({ fqn: 'leyyo.websocket.OnDisconnect', context: 'ws' }),
+);
+
+/** A class whose methods take WebSocket messages (`@OnMessage`). Controllers are injectable. */
+export const WsController = controllerDef.factory(() => controllerDef.decorate());
+
+/** Takes the messages of a type, e.g. `@OnMessage('orders.create')`; its result is the answer. */
+export const OnMessage = messageDef.factory((type: string) => messageDef.decorate(type));
+
+/**
+ * Runs when a connection opens, in the connection's context: values it sets (the user) reach
+ * every message of the connection. An error closes the connection (1008).
+ */
+export const OnConnect = connectDef.factory(() => connectDef.decorate());
+
+/** Runs when a connection closed, by either side. */
+export const OnDisconnect = disconnectDef.factory(() => disconnectDef.decorate());
+
+/** Runs `fn` in the context of a connection. */
+type Within = (fn: () => Promise<void>) => Promise<void>;
+
+/** The rooms of this process and their connections. */
+class Rooms<C> {
+  readonly #members = new Map<string, Set<C>>();
+
+  /** The connections of a room. */
+  of(room: string): Iterable<C> {
+    return this.#members.get(room) ?? [];
+  }
+
+  add(room: string, connection: C): void {
+    let members = this.#members.get(room);
+    if (members === undefined) {
+      members = new Set();
+      this.#members.set(room, members);
+    }
+    members.add(connection);
+  }
+
+  remove(room: string, connection: C): void {
+    const members = this.#members.get(room);
+    members?.delete(connection);
+    if (members?.size === 0) {
+      this.#members.delete(room);
+    }
+  }
+}
+
+/** A connection with what the server keeps of it. */
+class Connection implements WsConnection {
+  readonly rooms = new Set<string>();
+  /** Settles once the connect handlers ran; `false` when one failed. */
+  ready: Promise<boolean> = Promise.resolve(true);
+
+  constructor(
+    readonly id: string,
+    readonly handshake: WsHandshake,
+    readonly socket: WsSocket,
+    private readonly _rooms: Rooms<Connection>,
+  ) {}
+
+  send(type: string, data: unknown): void {
+    this.socket.send(type, data);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.socket.close(code, reason);
+  }
+
+  join(room: string): void {
+    this.rooms.add(room);
+    this._rooms.add(room, this);
+  }
+
+  leave(room: string): void {
+    this.rooms.delete(room);
+    this._rooms.remove(room, this);
+  }
+}
+
+/**
+ * The WebSocket side of the application: at startup it finds the controllers, compiles their
+ * handlers once and hands the upgrades to the `ws` provider; for each connection and message it
+ * opens the context, runs the handlers and sends their answers.
+ */
+export class WsServer implements WsSessions {
+  #provider: WsProvider | undefined;
+  #messages = new Map<string, HandlerPlan>();
+  #connects: HandlerPlan[] = [];
+  #disconnects: HandlerPlan[] = [];
+  #connections = new Map<string, Connection>();
+  #rooms = new Rooms<Connection>();
+
+  /** The message types mounted so far. */
+  get types(): readonly string[] {
+    return [...this.#messages.keys()];
+  }
+
+  /** The number of open connections of this process. */
+  get size(): number {
+    return this.#connections.size;
+  }
+
+  /**
+   * Compiles the handlers of every controller (or of `controllers`) and starts the attached
+   * `ws` provider on the upgrades of its path. The lifecycle does it when the application gets
+   * ready.
+   * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
+   * `leyyo.websocket.duplicate-message`, `leyyo.http.upgrade-unsupported`, and the errors of
+   * `compileHandler`.
+   */
+  mount(
+    options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
+  ): WsProvider | undefined {
+    const controllers = options.controllers ?? registry.classesBy(controllerDef);
+    const ws = provider.find(WsProvider);
+    if (ws === undefined) {
+      if (controllers.length > 0) {
+        throw setupError(
+          'leyyo.websocket.no-server',
+          'There are WebSocket controllers but no WebSocket server; attach one, e.g. WsLibProvider.create().attach()',
+          { controllers: controllers.map((c) => c.name) },
+        );
+      }
+      return undefined;
+    }
+    const http = provider.find(HttpServerProvider);
+    if (http === undefined) {
+      throw setupError(
+        'leyyo.websocket.no-http-server',
+        `The WebSocket server ${ws.label} runs on the port of an HTTP server; attach one`,
+        { provider: ws.label },
+      );
+    }
+    const compile = { ...options, joinScope: true };
+    const where = new Map<string, string>();
+    for (const cls of controllers) {
+      for (const entry of registry.decoratorsOf(cls, { def: messageDef })) {
+        const member = entry.member ?? '';
+        const type = entry.options as string;
+        const target = `${cls.name}.${member}`;
+        const other = where.get(type);
+        if (other !== undefined) {
+          throw setupError(
+            'leyyo.websocket.duplicate-message',
+            `The message ${type} is taken by both ${other} and ${target}`,
+            { type, targets: [other, target] },
+          );
+        }
+        where.set(type, target);
+        this.#messages.set(type, compileHandler(cls, member, compile));
+      }
+      for (const entry of registry.decoratorsOf(cls, { def: connectDef })) {
+        this.#connects.push(compileHandler(cls, entry.member ?? '', compile));
+      }
+      for (const entry of registry.decoratorsOf(cls, { def: disconnectDef })) {
+        this.#disconnects.push(compileHandler(cls, entry.member ?? '', compile));
+      }
+    }
+    ws.start(http, `${http.contextPath}${ws.path}`, this);
+    this.#provider = ws;
+    logger.named('leyyo.websocket.WsServer').info('websocket server mounted', {
+      provider: ws.label,
+      path: `${http.contextPath}${ws.path}`,
+      types: this.#messages.size,
+    });
+    return ws;
+  }
+
+  /** Takes a new connection of the provider; the provider calls it. */
+  open(socket: WsSocket, handshake: WsHandshake): WsSession {
+    const connection = new Connection(randomUUID(), handshake, socket, this.#rooms);
+    this.#connections.set(connection.id, connection);
+    const given = correlation.fromHeaders(handshake.headers);
+    // The connection's context lives as long as the connection: its events come from the
+    // library's emitters, so they enter it through a bound function.
+    const within: Within = asl.run(
+      'ws',
+      () => {
+        asl.set(WS_CONNECTION, connection);
+        return asl.bind((fn: () => Promise<void>) => fn());
+      },
+      given === undefined ? {} : { correlationId: given },
+    );
+    connection.ready = this.#connect(connection, within);
+    return {
+      receive: (message) => {
+        void within(async () => {
+          if (await connection.ready) {
+            await this.#receive(connection, message);
+          }
+        });
+      },
+      closed: () => {
+        this.#connections.delete(connection.id);
+        for (const room of connection.rooms) {
+          this.#rooms.remove(room, connection);
+        }
+        void within(async () => {
+          await connection.ready;
+          for (const plan of this.#disconnects) {
+            this.#logFailure(await plan.invoke(undefined));
+          }
+        });
+      },
+    };
+  }
+
+  /** Sends to one connection of this process; `false` when it is not open here. */
+  send(connectionId: string, type: string, data: unknown): boolean {
+    const connection = this.#connections.get(connectionId);
+    connection?.send(type, data);
+    return connection !== undefined;
+  }
+
+  /** Sends to every connection of this process. */
+  broadcast(type: string, data: unknown): void {
+    for (const connection of this.#connections.values()) {
+      connection.send(type, data);
+    }
+  }
+
+  /** Sends to the connections of a room of this process. */
+  toRoom(room: string, type: string, data: unknown): void {
+    for (const connection of this.#rooms.of(room)) {
+      connection.send(type, data);
+    }
+  }
+
+  /** Closes the open connections (1001, going away) and stops the provider. */
+  async close(): Promise<void> {
+    for (const connection of this.#connections.values()) {
+      connection.close(1001, 'going away');
+    }
+    await this.#provider?.close();
+    this.#provider = undefined;
+  }
+
+  /** Forgets the handlers and the connections. Only for tests. */
+  $testReset(): void {
+    this.#provider = undefined;
+    this.#messages = new Map();
+    this.#connects = [];
+    this.#disconnects = [];
+    this.#connections = new Map();
+    this.#rooms = new Rooms();
+  }
+
+  /** Runs the connect handlers; the first error closes the connection (1008). */
+  async #connect(connection: Connection, within: Within): Promise<boolean> {
+    let isOpen = true;
+    await within(async () => {
+      for (const plan of this.#connects) {
+        const result = await plan.invoke(undefined);
+        if (!result.ok) {
+          this.#logFailure(result);
+          connection.close(1008, result.body.name);
+          isOpen = false;
+          return;
+        }
+      }
+    });
+    return isOpen;
+  }
+
+  /** Runs the handler of a message in a context of its own, below the connection's. */
+  async #receive(connection: Connection, message: WsInbound): Promise<void> {
+    const plan = this.#messages.get(message.type);
+    let answer: WsAnswer;
+    if (plan === undefined) {
+      const result = toErrorResult(
+        new MessageNotFoundError({ type: message.type }),
+        asl.correlationId,
+      );
+      answer = result.ok ? { data: result.body } : { error: result.body };
+    } else {
+      const result = await asl.fork('ws', () => plan.invoke(message.data));
+      this.#logFailure(result);
+      answer = result.ok ? { data: result.body } : { error: result.body };
+    }
+    if (message.answer !== undefined) {
+      message.answer(answer);
+    } else if ('error' in answer) {
+      connection.send('error', answer.error);
+    }
+  }
+
+  /** Logs the errors of the server's side (5xx); the client's own mistakes are only answered. */
+  #logFailure(result: InvokeResult): void {
+    if (!result.ok && result.status >= 500) {
+      logger.named('leyyo.websocket.WsServer').error('websocket handler failed', {
+        error: result.error,
+      });
+    }
+  }
+}
+
+/** The WebSocket side of the process. */
+export const wsServer = new WsServer();
+
+/**
+ * Puts the WebSocket server into the lifecycle: handlers are mounted when the application gets
+ * ready; the connections are closed when the application drains.
+ */
+@Injectable()
+export class WsServerHost {
+  /** Mounts the handlers and starts the WebSocket server. */
+  @OnReady()
+  start(): void {
+    wsServer.mount();
+  }
+
+  /** Closes the connections and the WebSocket server. */
+  @OnDrain()
+  async stop(): Promise<void> {
+    await wsServer.close();
+  }
+}

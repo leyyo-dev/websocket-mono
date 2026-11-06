@@ -1,0 +1,151 @@
+import type { IncomingMessage } from 'node:http';
+import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import type { PublicError } from '@leyyo/core';
+import type { HttpServerProvider } from '@leyyo/server';
+
+/** The upgrade request a connection came in with, whatever the library. */
+export interface WsHandshake {
+  /** The path without the query: `/orders-api/ws`. */
+  readonly path: string;
+  readonly query: Readonly<Record<string, string>>;
+  /** Header names in lower case. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The client's address, when known. */
+  readonly ip?: string;
+}
+
+/** What a message handler answers: its data, or its error. */
+export type WsAnswer =
+  | { readonly data: unknown }
+  | { readonly error: PublicError & { readonly correlationId?: string } };
+
+/** A message as the server sees it, whatever the library. */
+export interface WsInbound {
+  /** The message type, e.g. `orders.create`. */
+  readonly type: string;
+  readonly data: unknown;
+  /** Sends the answer, when the client asked for one (an id, an acknowledgement). */
+  readonly answer?: (answer: WsAnswer) => void;
+}
+
+/** One open socket of a provider, as the server drives it. */
+export interface WsSocket {
+  /** Sends a message the client did not ask for. */
+  send(type: string, data: unknown): void;
+  /** Closes the socket; 1000 (normal) by default. */
+  close(code?: number, reason?: string): void;
+}
+
+/** What the server does with the events of one connection; the provider calls it. */
+export interface WsSession {
+  receive(message: WsInbound): void;
+  /** The socket closed, by either side. */
+  closed(code: number, reason: string): void;
+}
+
+/** Where a provider hands its new connections: the server. */
+export interface WsSessions {
+  open(socket: WsSocket, handshake: WsHandshake): WsSession;
+}
+
+/** Leyyo options of every WebSocket server (`.ws(...)`). */
+export interface WsOptions {
+  /** Below the HTTP server's context path; `/ws` by default. */
+  readonly path?: string;
+  /** The largest message; 1 MB by default. A larger one closes the connection (1009). */
+  readonly maxPayloadBytes?: number;
+  /** The `Origin` values a browser may connect from; any by default. */
+  readonly allowedOrigins?: readonly string[];
+  /** Heartbeat; a connection that misses one is closed. 30 000 by default. */
+  readonly pingIntervalMs?: number;
+}
+
+/** Options a WebSocket server setup collects, by setup method. */
+export interface WsSetupOptions {
+  readonly ws?: WsOptions;
+}
+
+/** The setup of a WebSocket server: `.ws(...)`, the library's own method, `.attach()`. */
+export class WsSetup<
+  P extends WsProvider,
+  O extends WsSetupOptions = WsSetupOptions,
+> extends ProviderSetup<P, O> {
+  /** The options every WebSocket server takes. */
+  ws(options: WsOptions): this {
+    return this.set('ws', options);
+  }
+}
+
+const PATH = /^(\/[a-z0-9]+(-[a-z0-9]+)*)+$/;
+
+/** The header values of a Node request as one string each, names in lower case. */
+export function handshakeOf(request: IncomingMessage): WsHandshake {
+  const url = new URL(request.url ?? '/', 'http://localhost');
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(request.headers)) {
+    if (value !== undefined) {
+      headers[name] = typeof value === 'string' ? value : value.join(', ');
+    }
+  }
+  return {
+    path: url.pathname,
+    query: Object.fromEntries(url.searchParams),
+    headers,
+    ...(request.socket.remoteAddress === undefined ? {} : { ip: request.socket.remoteAddress }),
+  };
+}
+
+/**
+ * The WebSocket library the application runs on (ws, Socket.IO), one per process, on the port of
+ * the HTTP server. The handlers, the contexts, the rooms and the errors are Leyyo's; the provider
+ * only takes connections and messages in and writes messages out.
+ */
+export abstract class WsProvider<N = unknown> extends Provider<N> {
+  readonly area = 'ws';
+  /** Below the HTTP server's context path: `/ws`. */
+  readonly path: string;
+  readonly maxPayloadBytes: number;
+  readonly pingIntervalMs: number;
+  readonly #origins: ReadonlySet<string> | undefined;
+
+  /**
+   * Takes the technology, the name and the options every WebSocket server shares.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-path`.
+   */
+  protected constructor(tech: string, name: string | undefined, options: WsOptions = {}) {
+    super(tech, name);
+    const path = options.path ?? '/ws';
+    if (!PATH.test(path)) {
+      throw new DeveloperError(
+        'leyyo.websocket.invalid-path',
+        `The WebSocket path is kebab-case segments such as '/ws', not '${path}'`,
+        { path },
+      );
+    }
+    this.path = path;
+    this.maxPayloadBytes = options.maxPayloadBytes ?? 1_048_576;
+    this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
+    this.#origins =
+      options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
+  }
+
+  /** Whether a browser of `origin` may connect; a client without `Origin` (not a browser) may. */
+  protected isOriginAllowed(origin: string | undefined): boolean {
+    return origin === undefined || this.#origins === undefined || this.#origins.has(origin);
+  }
+
+  /**
+   * Starts taking connections on the upgrades of `fullPath` of the HTTP server and hands them to
+   * `sessions`; called once, before the HTTP server listens.
+   */
+  abstract start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void;
+
+  /** Stops taking connections; the server has closed the open ones by then. */
+  abstract close(): Promise<void>;
+}
+
+provider.defineArea<WsProvider>({
+  area: 'ws',
+  base: WsProvider,
+  requires: ['http-server'],
+});

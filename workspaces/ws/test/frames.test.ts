@@ -1,0 +1,80 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { provider } from '@leyyo/core';
+import { httpServer } from '@leyyo/server';
+import { NodeHttpProvider } from '@leyyo/server-node';
+import { OnMessage, WsController, wsServer } from '@leyyo/websocket';
+import { WebSocket, WsLibProvider } from '@leyyo/websocket-ws';
+
+@WsController()
+class EchoSocket {
+  @OnMessage('echo')
+  echo(): string {
+    return 'echo';
+  }
+}
+
+/** Opens a raw client and gives it with a reader of its next frame. */
+async function open(
+  url: string,
+  autoPong = true,
+): Promise<{ socket: WebSocket; frame: () => Promise<unknown> }> {
+  const socket = new WebSocket(url, { autoPong });
+  await new Promise((resolve, reject) => {
+    socket.once('open', resolve);
+    socket.once('error', reject);
+  });
+  const frame = (): Promise<unknown> =>
+    new Promise((resolve) => {
+      socket.once('message', (raw) => {
+        resolve(JSON.parse((raw as Buffer).toString('utf8')));
+      });
+    });
+  return { socket, frame };
+}
+
+describe('[2.1] ws frames', () => {
+  let url = '';
+
+  beforeAll(async () => {
+    const http = NodeHttpProvider.create().http({ port: 0, host: '127.0.0.1' }).attach();
+    // `path` is Leyyo's; it is overridden with a warning.
+    WsLibProvider.create().wsLib({ path: '/other' }).ws({ pingIntervalMs: 50 }).attach();
+    httpServer.mount({ controllers: [] });
+    wsServer.mount({ controllers: [EchoSocket] });
+    const address = await http.listen();
+    url = `ws://127.0.0.1:${String(address.port)}/ws`;
+  });
+
+  afterAll(async () => {
+    await wsServer.close();
+    wsServer.$testReset();
+    await httpServer.close();
+    httpServer.$testReset();
+    provider.$testClear('ws');
+    provider.$testClear('http-server');
+  });
+
+  it('[2.1.1] a frame that is not a message is answered with InvalidMessageError', async () => {
+    const { socket, frame } = await open(url);
+    for (const bad of ['not json', '[1]', '{"id":1}', '{"type":"echo","id":{}}']) {
+      const next = frame();
+      socket.send(bad);
+      expect(await next).toMatchObject({ type: 'error', data: { name: 'InvalidMessageError' } });
+    }
+    const binary = frame();
+    socket.send(Buffer.from('{"type":"echo"}'));
+    expect(await binary).toMatchObject({ type: 'error', data: { name: 'InvalidMessageError' } });
+    const answer = frame();
+    socket.send(JSON.stringify({ type: 'echo', id: 1 }));
+    expect(await answer).toEqual({ type: 'echo', replyTo: 1, data: 'echo' });
+    socket.close();
+  });
+
+  it('[2.1.2] the heartbeat closes a client that stops answering pings', async () => {
+    const { socket } = await open(url, false);
+    const code = await new Promise<number>((resolve) => {
+      socket.once('close', resolve);
+    });
+    expect(code).toBe(1006);
+  });
+});

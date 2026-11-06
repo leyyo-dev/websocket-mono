@@ -1,0 +1,31 @@
+// The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
+// loads the Symbol.metadata polyfill the decorators below need and the call scope the
+// connections run in.
+import './guard.ts';
+
+// The WebSocket server: the ws area, its providers' base, the handlers, connections and rooms.
+export { InvalidMessageError, MessageNotFoundError } from './ws/errors.ts';
+export {
+  handshakeOf,
+  WsProvider,
+  WsSetup,
+  type WsAnswer,
+  type WsHandshake,
+  type WsInbound,
+  type WsOptions,
+  type WsSession,
+  type WsSessions,
+  type WsSetupOptions,
+  type WsSocket,
+} from './ws/provider.ts';
+export {
+  OnConnect,
+  OnDisconnect,
+  OnMessage,
+  WS_CONNECTION,
+  WsController,
+  WsServer,
+  WsServerHost,
+  wsServer,
+  type WsConnection,
+} from './ws/server.ts';
