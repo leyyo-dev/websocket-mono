@@ -28,6 +28,8 @@ Workspaces (all share one version):
 - `workspaces/base`: `@leyyo/websocket`, the area, the handlers and the server (`x-be-component`).
 - `workspaces/ws`: `@leyyo/websocket-ws`, the provider on the ws library (`x-be-component`).
 - `workspaces/socketio`: `@leyyo/websocket-socketio`, the provider on Socket.IO (`x-be-component`).
+- `workspaces/pubsub`: `@leyyo/websocket-pubsub`, the relay that carries broadcasts and room
+  messages to every pod over `@leyyo/pubsub` (`x-be-component`).
 
 ## Commands
 

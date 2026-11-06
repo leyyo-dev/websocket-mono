@@ -113,8 +113,17 @@ export class OrderSocket {
 ## Sending
 
 `wsServer` sends from anywhere in the process: `wsServer.send(connectionId, type, data)`,
-`wsServer.broadcast(type, data)`, `wsServer.toRoom(room, type, data)`. Rooms and connections are
-those of this pod; sending across pods (through a broker) is a later phase.
+`await wsServer.broadcast(type, data)`, `await wsServer.toRoom(room, type, data)`. Rooms and
+connections are those of this pod.
+
+Across pods: `.ws({ relay })` gives the server a `WsRelay`. `broadcast` and `toRoom` then publish
+to the relay instead of sending; every pod, this one included, takes the message from the relay and
+sends it to its own connections (all of them, or a room's). `send` stays on this pod: a connection
+lives on one pod, so a user is reached on any pod through a room the user's connections join
+(`users.<id>`). `wsServer.connectRelay()` starts the relay right after `mount` (the lifecycle does
+it); `close` stops it. `pubSubRelay()` of `@leyyo/websocket-pubsub` is the relay over
+`@leyyo/pubsub`: one channel per service, `<service>.ws-message-sent`, at most once, like the
+sockets. A broker is not used: a message for sockets that are gone is not worth keeping.
 
 ## Lifecycle
 

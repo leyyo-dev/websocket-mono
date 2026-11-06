@@ -24,7 +24,8 @@
   "workspaces": [
     "workspaces/base",
     "workspaces/ws",
-    "workspaces/socketio"
+    "workspaces/socketio",
+    "workspaces/pubsub"
   ],
   "engines": {
     "node": ">=26"

@@ -50,6 +50,11 @@ export interface WsSessions {
 
 /** Leyyo options of every WebSocket server (`.ws(...)`). */
 export interface WsOptions {
+  /**
+   * Carries `wsServer.broadcast` and `toRoom` to every pod, e.g. `pubSubRelay()` of
+   * `@leyyo/websocket-pubsub`; without one they reach this pod's connections only.
+   */
+  readonly relay?: WsRelay;
   /** Below the HTTP server's context path; `/ws` by default. */
   readonly path?: string;
   /** The largest message; 1 MB by default. A larger one closes the connection (1009). */
@@ -58,6 +63,27 @@ export interface WsOptions {
   readonly allowedOrigins?: readonly string[];
   /** Heartbeat; a connection that misses one is closed. 30 000 by default. */
   readonly pingIntervalMs?: number;
+}
+
+/** A message sent to every connection (no `room`) or to a room, on every pod. */
+export interface WsRelayMessage {
+  readonly room?: string;
+  readonly type: string;
+  readonly data: unknown;
+}
+
+/**
+ * Carries the messages of `wsServer.broadcast` and `toRoom` to every pod of the service, this one
+ * included; each pod sends them to its own connections. `wsServer` starts it after mounting and
+ * stops it when it closes.
+ */
+export interface WsRelay {
+  /** Starts taking the messages of every pod; `deliver` sends one to this pod's connections. */
+  start(deliver: (message: WsRelayMessage) => void): Promise<void>;
+  /** Sends a message to every pod, this one included. */
+  publish(message: WsRelayMessage): Promise<void>;
+  /** Stops taking messages. */
+  stop(): Promise<void>;
 }
 
 /** Options a WebSocket server setup collects, by setup method. */
@@ -106,6 +132,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly path: string;
   readonly maxPayloadBytes: number;
   readonly pingIntervalMs: number;
+  /** Carries broadcasts and rooms to every pod; `undefined` keeps them on this pod. */
+  readonly relay: WsRelay | undefined;
   readonly #origins: ReadonlySet<string> | undefined;
 
   /**
@@ -125,6 +153,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.path = path;
     this.maxPayloadBytes = options.maxPayloadBytes ?? 1_048_576;
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
+    this.relay = options.relay;
     this.#origins =
       options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
   }

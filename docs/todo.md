@@ -11,8 +11,6 @@
 
 ## Later
 
-- Sending across pods: `wsServer.toRoom` and `broadcast` reach only this pod's connections; a
-  broker (leyyo/broker-mono) carries them to the others.
 - Socket.IO long polling: needs the HTTP provider to hand on the raw requests of its path too.
 - Error texts in the connection's language (`localizeErrorReply` of HTTP has no WebSocket twin
   yet); the answers are in the default language.

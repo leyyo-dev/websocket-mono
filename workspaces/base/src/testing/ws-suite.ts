@@ -195,11 +195,11 @@ export function wsSuite(
       const ada = await open('ada');
       const bob = await open('bob');
       const toBob = bob.next('news');
-      wsServer.toRoom('users.bob', 'news', { to: 'bob' });
+      await wsServer.toRoom('users.bob', 'news', { to: 'bob' });
       expect(await toBob).toEqual({ to: 'bob' });
       const adaAll = ada.next('all');
       const bobAll = bob.next('all');
-      wsServer.broadcast('all', { n: 1 });
+      await wsServer.broadcast('all', { n: 1 });
       expect(await Promise.all([adaAll, bobAll])).toEqual([{ n: 1 }, { n: 1 }]);
       const ids = await ada.request('trace.read', {});
       const direct = ada.next('direct');

@@ -13,6 +13,7 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md`. T
 | `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, handlers, server, suite |
 | `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider`, on the ws library     |
 | `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider`, on Socket.IO       |
+| `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubSubRelay`, broadcasts across pods  |
 
 ## Dependencies
 
@@ -22,6 +23,8 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md`. T
 - Connections come in on the port of the `http-server` provider, through its upgrades
   (`HttpServerProvider.addUpgrade` of `@leyyo/server`); the `ws` area requires `http-server`.
 - The library of a provider is installed by that provider only and re-exported from it.
+- `@leyyo/websocket-pubsub` is a plug, not a provider: it builds on `@leyyo/pubsub` of
+  leyyo/pubsub-mono (from the registry, a peer dependency), so the base package needs no pub/sub.
   `@leyyo/server-node` is a dev dependency of the providers, for their tests.
 - Inside this repository packages resolve to their source through the `@leyyo/websocket-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

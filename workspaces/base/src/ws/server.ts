@@ -30,6 +30,8 @@ import {
   type WsAnswer,
   type WsHandshake,
   type WsInbound,
+  type WsRelay,
+  type WsRelayMessage,
   type WsSession,
   type WsSessions,
   type WsSocket,
@@ -198,6 +200,8 @@ export class WsServer implements WsSessions {
   #disconnects: HandlerPlan[] = [];
   #connections = new Map<string, Connection>();
   #rooms = new Rooms<Connection>();
+  /** The relay that was started, until the server closes. */
+  #relay: WsRelay | undefined;
 
   /** The message types mounted so far. */
   get types(): readonly string[] {
@@ -316,29 +320,46 @@ export class WsServer implements WsSessions {
     };
   }
 
-  /** Sends to one connection of this process; `false` when it is not open here. */
+  /**
+   * Starts the relay of the mounted provider, when it has one; the lifecycle does it right after
+   * `mount`.
+   */
+  async connectRelay(): Promise<void> {
+    const relay = this.#provider?.relay;
+    if (relay === undefined || this.#relay !== undefined) {
+      return;
+    }
+    await relay.start((message) => {
+      this.#deliver(message);
+    });
+    this.#relay = relay;
+  }
+
+  /**
+   * Sends to one connection of this process; `false` when it is not open here. A connection lives
+   * on one pod: to reach a user on any pod, send to a room the user's connections join.
+   */
   send(connectionId: string, type: string, data: unknown): boolean {
     const connection = this.#connections.get(connectionId);
     connection?.send(type, data);
     return connection !== undefined;
   }
 
-  /** Sends to every connection of this process. */
-  broadcast(type: string, data: unknown): void {
-    for (const connection of this.#connections.values()) {
-      connection.send(type, data);
-    }
+  /** Sends to every connection: of every pod through the relay, of this process without one. */
+  async broadcast(type: string, data: unknown): Promise<void> {
+    await this.#send({ type, data });
   }
 
-  /** Sends to the connections of a room of this process. */
-  toRoom(room: string, type: string, data: unknown): void {
-    for (const connection of this.#rooms.of(room)) {
-      connection.send(type, data);
-    }
+  /** Sends to the connections of a room: of every pod through the relay, of this process without one. */
+  async toRoom(room: string, type: string, data: unknown): Promise<void> {
+    await this.#send({ room, type, data });
   }
 
-  /** Closes the open connections (1001, going away) and stops the provider. */
+  /** Stops the relay, closes the open connections (1001, going away) and stops the provider. */
   async close(): Promise<void> {
+    const relay = this.#relay;
+    this.#relay = undefined;
+    await relay?.stop();
     for (const connection of this.#connections.values()) {
       connection.close(1001, 'going away');
     }
@@ -355,6 +376,25 @@ export class WsServer implements WsSessions {
     this.#disconnects = [];
     this.#connections = new Map();
     this.#rooms = new Rooms();
+    this.#relay = undefined;
+  }
+
+  /** Through the relay when it runs, straight to this process's connections otherwise. */
+  async #send(message: WsRelayMessage): Promise<void> {
+    if (this.#relay === undefined) {
+      this.#deliver(message);
+      return;
+    }
+    await this.#relay.publish(message);
+  }
+
+  /** Sends a message to the connections of this process: all of them, or a room's. */
+  #deliver(message: WsRelayMessage): void {
+    const targets =
+      message.room === undefined ? this.#connections.values() : this.#rooms.of(message.room);
+    for (const connection of targets) {
+      connection.send(message.type, message.data);
+    }
   }
 
   /** Runs the connect handlers; the first error closes the connection (1008). */
@@ -427,10 +467,11 @@ export const wsServer = new WsServer();
  */
 @Injectable()
 export class WsServerHost {
-  /** Mounts the handlers and starts the WebSocket server. */
+  /** Mounts the handlers, starts the WebSocket server and its relay. */
   @OnReady()
-  start(): void {
+  async start(): Promise<void> {
     wsServer.mount();
+    await wsServer.connectRelay();
   }
 
   /** Closes the connections and the WebSocket server. */

@@ -14,6 +14,8 @@ export {
   type WsHandshake,
   type WsInbound,
   type WsOptions,
+  type WsRelay,
+  type WsRelayMessage,
   type WsSession,
   type WsSessions,
   type WsSetupOptions,
