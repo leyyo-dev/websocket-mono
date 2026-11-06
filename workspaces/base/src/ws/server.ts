@@ -1,26 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type AnyClass,
   asl,
   builtin,
   compileHandler,
+  type CompileOptions,
   correlation,
   defineEndpoint,
   defineHost,
+  type HandlerContext,
+  type HandlerPlan,
   Injectable,
+  type InvokeResult,
   logger,
   OnDrain,
   OnReady,
+  propagation,
   provider,
   registry,
   setupError,
   stereotypes,
   toErrorResult,
   token,
-  type AnyClass,
-  type CompileOptions,
-  type HandlerContext,
-  type HandlerPlan,
-  type InvokeResult,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
@@ -292,6 +293,8 @@ export class WsServer implements WsSessions {
       () => {
         // The mounted path, not the request's: Socket.IO clients add a trailing slash.
         wsCall.setAll({ path: this.#path, connectionId: connection.id });
+        // The fields the client's side propagated (W3C baggage), for the whole connection.
+        propagation.fromHeaders(handshake.headers);
         return asl.bind((fn: () => Promise<void>) => fn());
       },
       given === undefined ? {} : { correlationId: given },

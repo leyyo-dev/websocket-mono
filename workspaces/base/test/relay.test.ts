@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { provider, type ProviderFactory } from '@leyyo/core';
+import { defineAslRules, provider, type ProviderFactory } from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
+  OnConnect,
+  WsController,
   WsProvider,
   wsServer,
   WsSetup,
@@ -126,3 +128,30 @@ describe('[4.1] relay', () => {
     expect(relay.isStopped).toBe(true);
   });
 });
+
+/** A propagated context field, as a service declares one. */
+const wsTenant = defineAslRules<{ tenantId: string }>('test.ws.Tenant', {
+  tenantId: { type: 'text', propagate: true },
+});
+
+describe('[4.2] propagation', () => {
+  it('[4.2.1] the baggage of the handshake is in the connection context', async () => {
+    @WsController()
+    class TenantSocket {
+      @OnConnect()
+      connected(): void {
+        seenTenants.push(wsTenant.tenantId);
+      }
+    }
+    MemoryHttpProvider.create().http({ contextPath: 'app' }).attach();
+    FakeWsProvider.create().attach();
+    wsServer.mount({ controllers: [TenantSocket] });
+    wsServer.open(
+      { send: () => undefined, close: () => undefined },
+      { path: '/ws', query: {}, headers: { baggage: 'test.ws.Tenant.tenantId=%22t-2%22' } },
+    );
+    await expect.poll(() => seenTenants).toEqual(['t-2']);
+  });
+});
+
+const seenTenants: (string | undefined)[] = [];
