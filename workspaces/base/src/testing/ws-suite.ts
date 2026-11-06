@@ -12,7 +12,7 @@ import {
   type HandlerContext,
 } from '@leyyo/core';
 import { httpServer, type HttpServerOptions, type HttpServerProvider } from '@leyyo/server';
-import { wsCall } from '../ws/call.ts';
+import { wsCall } from '../ws/ws-call.ctx.ts';
 import {
   OnConnect,
   OnDisconnect,

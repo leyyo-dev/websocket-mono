@@ -23,7 +23,7 @@ import {
   type InvokeResult,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
-import { wsCall } from './call.ts';
+import { wsCall } from './ws-call.ctx.ts';
 import { MessageNotFoundError } from './errors.ts';
 import {
   WsProvider,

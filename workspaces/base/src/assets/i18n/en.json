@@ -1,0 +1,6 @@
+{
+  "leyyo.websocket.error": {
+    "InvalidMessageError": "The message cannot be read",
+    "MessageNotFoundError": "No handler for the message {{type}}"
+  }
+}
