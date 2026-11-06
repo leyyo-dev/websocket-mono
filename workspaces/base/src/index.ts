@@ -4,6 +4,7 @@
 import './guard.ts';
 
 // The WebSocket server: the ws area, its providers' base, the handlers, connections and rooms.
+export { wsCall, type WsCallFields } from './ws/call.ts';
 export { InvalidMessageError, MessageNotFoundError } from './ws/errors.ts';
 export {
   handshakeOf,

@@ -18,10 +18,12 @@ import {
   token,
   type AnyClass,
   type CompileOptions,
+  type HandlerContext,
   type HandlerPlan,
   type InvokeResult,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
+import { wsCall } from './call.ts';
 import { MessageNotFoundError } from './errors.ts';
 import {
   WsProvider,
@@ -33,7 +35,7 @@ import {
   type WsSocket,
 } from './provider.ts';
 
-/** An open connection, for handlers (`asl.get(WS_CONNECTION)`) and for sending. */
+/** An open connection, for handlers (`ctx.get(WS_CONNECTION)`) and for sending. */
 export interface WsConnection {
   /** Unique in the process. */
   readonly id: string;
@@ -50,7 +52,10 @@ export interface WsConnection {
   leave(room: string): void;
 }
 
-/** The connection of the running handler; set for the whole connection and its messages. */
+/**
+ * The connection of the running handler, in its handler context (`ctx.get(WS_CONNECTION)`); never
+ * in the async local storage, which holds only its id (`wsCall.connectionId`).
+ */
 export const WS_CONNECTION = token<WsConnection>('leyyo.websocket.Connection');
 
 declare module '@leyyo/core' {
@@ -186,6 +191,8 @@ class Connection implements WsConnection {
  */
 export class WsServer implements WsSessions {
   #provider: WsProvider | undefined;
+  /** The full path the provider was started on, context path included. */
+  #path = '';
   #messages = new Map<string, HandlerPlan>();
   #connects: HandlerPlan[] = [];
   #disconnects: HandlerPlan[] = [];
@@ -258,11 +265,12 @@ export class WsServer implements WsSessions {
         this.#disconnects.push(compileHandler(cls, entry.member ?? '', compile));
       }
     }
-    ws.start(http, `${http.contextPath}${ws.path}`, this);
+    this.#path = `${http.contextPath}${ws.path}`;
+    ws.start(http, this.#path, this);
     this.#provider = ws;
     logger.named('leyyo.websocket.WsServer').info('websocket server mounted', {
       provider: ws.label,
-      path: `${http.contextPath}${ws.path}`,
+      path: this.#path,
       types: this.#messages.size,
     });
     return ws;
@@ -278,7 +286,8 @@ export class WsServer implements WsSessions {
     const within: Within = asl.run(
       'ws',
       () => {
-        asl.set(WS_CONNECTION, connection);
+        // The mounted path, not the request's: Socket.IO clients add a trailing slash.
+        wsCall.setAll({ path: this.#path, connectionId: connection.id });
         return asl.bind((fn: () => Promise<void>) => fn());
       },
       given === undefined ? {} : { correlationId: given },
@@ -300,7 +309,7 @@ export class WsServer implements WsSessions {
         void within(async () => {
           await connection.ready;
           for (const plan of this.#disconnects) {
-            this.#logFailure(await plan.invoke(undefined));
+            this.#logFailure(await plan.invoke(undefined, localOf(connection)));
           }
         });
       },
@@ -340,6 +349,7 @@ export class WsServer implements WsSessions {
   /** Forgets the handlers and the connections. Only for tests. */
   $testReset(): void {
     this.#provider = undefined;
+    this.#path = '';
     this.#messages = new Map();
     this.#connects = [];
     this.#disconnects = [];
@@ -352,7 +362,7 @@ export class WsServer implements WsSessions {
     let isOpen = true;
     await within(async () => {
       for (const plan of this.#connects) {
-        const result = await plan.invoke(undefined);
+        const result = await plan.invoke(undefined, localOf(connection));
         if (!result.ok) {
           this.#logFailure(result);
           connection.close(1008, result.body.name);
@@ -375,7 +385,12 @@ export class WsServer implements WsSessions {
       );
       answer = result.ok ? { data: result.body } : { error: result.body };
     } else {
-      const result = await asl.fork('ws', () => plan.invoke(message.data));
+      // A message runs in a fork of the connection's context: its path and connection id, and
+      // the type of a handled message as its own `event`.
+      const result = await asl.fork('ws', () => {
+        wsCall.set('event', message.type);
+        return plan.invoke(message.data, localOf(connection));
+      });
       this.#logFailure(result);
       answer = result.ok ? { data: result.body } : { error: result.body };
     }
@@ -394,6 +409,13 @@ export class WsServer implements WsSessions {
       });
     }
   }
+}
+
+/** Gives the handler context of a call its connection, outside the async local storage. */
+function localOf(connection: Connection): (ctx: HandlerContext) => void {
+  return (ctx) => {
+    ctx.setLocal(WS_CONNECTION, connection);
+  };
 }
 
 /** The WebSocket side of the process. */

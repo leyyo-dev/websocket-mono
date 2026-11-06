@@ -15,7 +15,8 @@
 # @leyyo/websocket
 
 The Leyyo WebSocket server for Node.js: the `ws` area (`WsProvider`, `WsSetup`), the message
-handlers and the server. Connections come in on the port of the `http-server` provider of
+handlers and the server. Every call writes `wsCall.path`, `wsCall.connectionId` and
+`wsCall.event` into its context. Connections come in on the port of the `http-server` provider of
 `@leyyo/server`. Attach one provider of the area: `@leyyo/websocket-ws` or
 `@leyyo/websocket-socketio`.
 
@@ -23,8 +24,8 @@ handlers and the server. Connections come in on the port of the `http-server` pr
 @WsController()
 export class OrderSocket {
   @OnConnect()
-  joined(): void {
-    asl.get(WS_CONNECTION).join('orders');
+  joined(_input: undefined, ctx: HandlerContext): void {
+    ctx.get(WS_CONNECTION).join('orders');
   }
 
   @OnMessage('orders.create')

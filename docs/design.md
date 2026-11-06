@@ -78,7 +78,7 @@ export class OrderSocket {
   create(@Input() input: CreateOrder): Promise<Order> { ... }
 
   @OnConnect()
-  joined(): void { asl.get(WS_CONNECTION).join('orders'); }
+  joined(_input: undefined, ctx: HandlerContext): void { ctx.get(WS_CONNECTION).join('orders'); }
 
   @OnDisconnect()
   left(): void { ... }
@@ -99,8 +99,16 @@ export class OrderSocket {
   upgrade, with the correlation id of the upgrade request's headers or a new one. Each message
   runs in `asl.fork('ws', ...)` of it: the connection's values, its own id. `@OnConnect` runs in
   the connection's context, so values it sets (the user) reach every message.
-- `WS_CONNECTION` (a token) holds the running connection: `id`, `headers` and `query` of the
-  upgrade, `ip`, `send(type, data)`, `close(code?, reason?)`, `join(room)`, `leave(room)`.
+- Call fields (the leyyo `ctx.9` rules): the rule set `leyyo.websocket.WsCall` (`wsCall`) has
+  `path` (the mounted path, context path included), `connectionId` and `event` (the message
+  type), all of kind `ws`, none propagated. The connection's context writes `path` and
+  `connectionId` with `setAll`; a message's fork inherits them and writes `event`, only for a
+  type that has a handler. The core writes `callHandler.name`.
+- `WS_CONNECTION` (a token) holds the running connection in the handler context
+  (`ctx.setLocal`, the leyyo `ctx.6.2` rule), never in the async local storage: `id`,
+  `handshake` (headers and query of the upgrade, ip), `send(type, data)`,
+  `close(code?, reason?)`, `join(room)`, `leave(room)`. Handlers read it with
+  `ctx.get(WS_CONNECTION)`, from their last parameter.
 
 ## Sending
 

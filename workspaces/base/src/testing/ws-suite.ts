@@ -9,8 +9,10 @@ import {
   provider,
   token,
   UnauthorizedError,
+  type HandlerContext,
 } from '@leyyo/core';
 import { httpServer, type HttpServerOptions, type HttpServerProvider } from '@leyyo/server';
+import { wsCall } from '../ws/call.ts';
 import {
   OnConnect,
   OnDisconnect,
@@ -69,8 +71,8 @@ const left: string[] = [];
 @WsController()
 class SuiteSocket {
   @OnConnect()
-  joined(): void {
-    const connection = asl.get(WS_CONNECTION);
+  joined(_input: undefined, ctx: HandlerContext): void {
+    const connection = ctx.get(WS_CONNECTION);
     const user = connection.handshake.query['user'];
     if (user === undefined) {
       throw new NoUserError();
@@ -97,8 +99,13 @@ class SuiteSocket {
   }
 
   @OnMessage('trace.read')
-  trace(): { correlationId: string | undefined; connectionId: string } {
-    return { correlationId: asl.correlationId, connectionId: asl.get(WS_CONNECTION).id };
+  trace(_input: undefined, ctx: HandlerContext): Record<string, unknown> {
+    return {
+      correlationId: asl.correlationId,
+      connectionId: ctx.get(WS_CONNECTION).id,
+      call: { path: wsCall.path, connectionId: wsCall.connectionId, event: wsCall.event },
+      isConnectionInAsl: asl.find(WS_CONNECTION) !== undefined,
+    };
   }
 }
 
@@ -167,6 +174,20 @@ export function wsSuite(
       const second = await client.request('trace.read', {});
       expect(first).toMatchObject({ data: { correlationId: 'corr-1' } });
       expect(second).toEqual(first);
+      client.close();
+    });
+
+    it(`${id(1, 8)} writes the call fields; the connection stays out of the async local storage`, async () => {
+      const client = await open('ada');
+      const answer = (await client.request('trace.read', {})) as {
+        data: { connectionId: string; call: Record<string, unknown>; isConnectionInAsl: boolean };
+      };
+      expect(answer.data.call).toEqual({
+        path: '/suite/ws',
+        connectionId: answer.data.connectionId,
+        event: 'trace.read',
+      });
+      expect(answer.data.isConnectionInAsl).toBe(false);
       client.close();
     });
 
