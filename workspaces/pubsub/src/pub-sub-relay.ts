@@ -1,11 +1,11 @@
-import { DeveloperError, systemInfo } from '@leyyo/core';
-import { pubSubs, type PubSub, type Subscription } from '@leyyo/pubsub';
+import { container, DeveloperError, systemInfo, Token } from '@leyyo/core';
+import { PubSub, pubSubs, type Subscription } from '@leyyo/pubsub';
 import type { WsRelay, WsRelayMessage } from '@leyyo/websocket';
 
 /** Options of `pubSubRelay`. */
 export interface PubSubRelayOptions {
-  /** The pub/sub connection, by its name or itself; `default` when left out. */
-  readonly pubsub?: string | PubSub;
+  /** The pub/sub connection, by its name, a DI token or itself (`prv.6.3`); `default` when left out. */
+  readonly pubsub?: string | Token<PubSub> | PubSub;
   /**
    * The channel the pods of the service share; `<service>.ws-message-sent` by default, the
    * service name from `systemInfo`.
@@ -35,8 +35,9 @@ export class PubSubRelay implements WsRelay {
 
   /**
    * Subscribes to the channel; the pub/sub connection is open by then (it opens at bootstrap).
-   * @throws {DeveloperError} `leyyo.pubsub.not-found` when there is no connection of the name, and
-   * the checks of `subscribe`.
+   * @throws {DeveloperError} `leyyo.pubsub.not-found` when there is no connection of the name,
+   * `leyyo.websocket.pubsub.not-a-pubsub` for a token of something else, and the checks of
+   * `subscribe`.
    */
   async start(deliver: (message: WsRelayMessage) => void): Promise<void> {
     const connection = this._resolve();
@@ -75,7 +76,18 @@ export class PubSubRelay implements WsRelay {
 
   private _resolve(): PubSub {
     const given = this._options.pubsub;
-    return given === undefined || typeof given === 'string' ? pubSubs.get(given) : given;
+    if (given === undefined || typeof given === 'string') {
+      return pubSubs.get(given);
+    }
+    const value: unknown = given instanceof Token ? container.get(given) : given;
+    if (!(value instanceof PubSub)) {
+      throw new DeveloperError(
+        'leyyo.websocket.pubsub.not-a-pubsub',
+        'The relay needs a pub/sub connection of @leyyo/pubsub',
+        { ...(given instanceof Token ? { token: given.toString() } : {}) },
+      );
+    }
+    return value;
   }
 
   /** The service name as one kebab-case segment of a channel. */

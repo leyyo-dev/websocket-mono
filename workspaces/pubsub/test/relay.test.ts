@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, systemInfo } from '@leyyo/core';
-import { pubSubs } from '@leyyo/pubsub';
+import { container, DeveloperError, systemInfo, token } from '@leyyo/core';
+import { pubSubs, type PubSub } from '@leyyo/pubsub';
 import { MemoryPubSub } from '@leyyo/pubsub/testing';
 import type { WsRelayMessage } from '@leyyo/websocket';
 import { pubSubRelay } from '@leyyo/websocket-pubsub';
@@ -53,6 +53,22 @@ describe('[2.1] pub/sub relay', () => {
     await expect(pubSubRelay().publish({ type: 'all', data: 1 })).rejects.toThrow(DeveloperError);
     await expect(pubSubRelay({ pubsub: 'missing' }).start(() => undefined)).rejects.toThrow(
       expect.objectContaining({ code: 'leyyo.pubsub.not-found' }),
+    );
+  });
+
+  it('[2.1.4] the connection may come through a DI token; something else is refused', async () => {
+    const events = await open('by-token');
+    const good = token<PubSub>('test.ws.pubsub.Events');
+    const bad = token<PubSub>('test.ws.pubsub.NotAPubSub');
+    container.provide(good, { useValue: events });
+    container.provide(bad, { useValue: {} as PubSub });
+    const relay = pubSubRelay({ pubsub: good, channel: 'orders.ws-message-sent' });
+    await relay.start(() => undefined);
+    await relay.publish({ type: 'all', data: 1 });
+    expect([...events.native.keys()]).toEqual(['orders.ws-message-sent']);
+    await relay.stop();
+    await expect(pubSubRelay({ pubsub: bad }).start(() => undefined)).rejects.toThrow(
+      expect.objectContaining({ code: 'leyyo.websocket.pubsub.not-a-pubsub' }),
     );
   });
 });
