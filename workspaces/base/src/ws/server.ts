@@ -132,27 +132,27 @@ type Within = (fn: () => Promise<void>) => Promise<void>;
 
 /** The rooms of this process and their connections. */
 class Rooms<C> {
-  readonly #members = new Map<string, Set<C>>();
+  private readonly _members = new Map<string, Set<C>>();
 
   /** The connections of a room. */
   of(room: string): Iterable<C> {
-    return this.#members.get(room) ?? [];
+    return this._members.get(room) ?? [];
   }
 
   add(room: string, connection: C): void {
-    let members = this.#members.get(room);
+    let members = this._members.get(room);
     if (members === undefined) {
       members = new Set();
-      this.#members.set(room, members);
+      this._members.set(room, members);
     }
     members.add(connection);
   }
 
   remove(room: string, connection: C): void {
-    const members = this.#members.get(room);
+    const members = this._members.get(room);
     members?.delete(connection);
     if (members?.size === 0) {
-      this.#members.delete(room);
+      this._members.delete(room);
     }
   }
 }
@@ -195,25 +195,25 @@ class Connection implements WsConnection {
  * opens the context, runs the handlers and sends their answers.
  */
 export class WsServer implements WsSessions {
-  #provider: WsProvider | undefined;
+  private _provider: WsProvider | undefined;
   /** The full path the provider was started on, context path included. */
-  #path = '';
-  #messages = new Map<string, HandlerPlan>();
-  #connects: HandlerPlan[] = [];
-  #disconnects: HandlerPlan[] = [];
-  #connections = new Map<string, Connection>();
-  #rooms = new Rooms<Connection>();
+  private _path = '';
+  private _messages = new Map<string, HandlerPlan>();
+  private _connects: HandlerPlan[] = [];
+  private _disconnects: HandlerPlan[] = [];
+  private _connections = new Map<string, Connection>();
+  private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
-  #relay: WsRelay | undefined;
+  private _relay: WsRelay | undefined;
 
   /** The message types mounted so far. */
   get types(): readonly string[] {
-    return [...this.#messages.keys()];
+    return [...this._messages.keys()];
   }
 
   /** The number of open connections of this process. */
   get size(): number {
-    return this.#connections.size;
+    return this._connections.size;
   }
 
   /**
@@ -263,32 +263,32 @@ export class WsServer implements WsSessions {
           );
         }
         where.set(type, target);
-        this.#messages.set(type, compileHandler(cls, member, compile));
+        this._messages.set(type, compileHandler(cls, member, compile));
       }
       for (const entry of registry.decoratorsOf(cls, { def: connectDef })) {
-        this.#connects.push(compileHandler(cls, entry.member ?? '', compile));
+        this._connects.push(compileHandler(cls, entry.member ?? '', compile));
       }
       for (const entry of registry.decoratorsOf(cls, { def: disconnectDef })) {
-        this.#disconnects.push(compileHandler(cls, entry.member ?? '', compile));
+        this._disconnects.push(compileHandler(cls, entry.member ?? '', compile));
       }
     }
-    this.#path = `${http.contextPath}${ws.path}`;
-    ws.start(http, this.#path, this);
-    this.#provider = ws;
+    this._path = `${http.contextPath}${ws.path}`;
+    ws.start(http, this._path, this);
+    this._provider = ws;
     logger.named('leyyo.websocket.WsServer').info('websocket server mounted', {
       provider: ws.label,
-      path: this.#path,
-      types: this.#messages.size,
+      path: this._path,
+      types: this._messages.size,
     });
     return ws;
   }
 
   /** Takes a new connection of the provider; the provider calls it. */
   open(socket: WsSocket, handshake: WsHandshake): WsSession {
-    const connection = new Connection(randomUUID(), handshake, socket, this.#rooms);
-    this.#connections.set(connection.id, connection);
+    const connection = new Connection(randomUUID(), handshake, socket, this._rooms);
+    this._connections.set(connection.id, connection);
     // The provider's name: bounded, and the same on every pod.
-    const server = this.#provider?.name ?? 'default';
+    const server = this._provider?.name ?? 'default';
     wsMetrics.opened(server);
     const given = correlation.fromHeaders(handshake.headers);
     // The connection's context lives as long as the connection: its events come from the
@@ -297,33 +297,33 @@ export class WsServer implements WsSessions {
       'ws',
       () => {
         // The mounted path, not the request's: Socket.IO clients add a trailing slash.
-        wsCall.setAll({ path: this.#path, connectionId: connection.id });
+        wsCall.setAll({ path: this._path, connectionId: connection.id });
         // The fields the client's side propagated (W3C baggage), for the whole connection.
         propagation.fromHeaders(handshake.headers);
         return asl.bind((fn: () => Promise<void>) => fn());
       },
       given === undefined ? {} : { correlationId: given },
     );
-    connection.ready = this.#connect(connection, within);
+    connection.ready = this._connect(connection, within);
     return {
       receive: (message) => {
         void within(async () => {
           if (await connection.ready) {
-            await this.#receive(connection, message);
+            await this._receive(connection, message);
           }
         });
       },
       closed: () => {
-        if (this.#connections.delete(connection.id)) {
+        if (this._connections.delete(connection.id)) {
           wsMetrics.closed(server);
         }
         for (const room of connection.rooms) {
-          this.#rooms.remove(room, connection);
+          this._rooms.remove(room, connection);
         }
         void within(async () => {
           await connection.ready;
-          for (const plan of this.#disconnects) {
-            this.#logFailure(await plan.invoke(undefined, localOf(connection)));
+          for (const plan of this._disconnects) {
+            this._logFailure(await plan.invoke(undefined, localOf(connection)));
           }
         });
       },
@@ -335,14 +335,14 @@ export class WsServer implements WsSessions {
    * `mount`.
    */
   async connectRelay(): Promise<void> {
-    const relay = this.#provider?.relay;
-    if (relay === undefined || this.#relay !== undefined) {
+    const relay = this._provider?.relay;
+    if (relay === undefined || this._relay !== undefined) {
       return;
     }
     await relay.start((message) => {
-      this.#deliver(message);
+      this._deliver(message);
     });
-    this.#relay = relay;
+    this._relay = relay;
   }
 
   /**
@@ -350,71 +350,71 @@ export class WsServer implements WsSessions {
    * on one pod: to reach a user on any pod, send to a room the user's connections join.
    */
   send(connectionId: string, type: string, data: unknown): boolean {
-    const connection = this.#connections.get(connectionId);
+    const connection = this._connections.get(connectionId);
     connection?.send(type, data);
     return connection !== undefined;
   }
 
   /** Sends to every connection: of every pod through the relay, of this process without one. */
   async broadcast(type: string, data: unknown): Promise<void> {
-    await this.#send({ type, data });
+    await this._send({ type, data });
   }
 
   /** Sends to the connections of a room: of every pod through the relay, of this process without one. */
   async toRoom(room: string, type: string, data: unknown): Promise<void> {
-    await this.#send({ room, type, data });
+    await this._send({ room, type, data });
   }
 
   /** Stops the relay, closes the open connections (1001, going away) and stops the provider. */
   async close(): Promise<void> {
-    const relay = this.#relay;
-    this.#relay = undefined;
+    const relay = this._relay;
+    this._relay = undefined;
     await relay?.stop();
-    for (const connection of this.#connections.values()) {
+    for (const connection of this._connections.values()) {
       connection.close(1001, 'going away');
     }
-    await this.#provider?.close();
-    this.#provider = undefined;
+    await this._provider?.close();
+    this._provider = undefined;
   }
 
   /** Forgets the handlers and the connections. Only for tests. */
   $testReset(): void {
-    this.#provider = undefined;
-    this.#path = '';
-    this.#messages = new Map();
-    this.#connects = [];
-    this.#disconnects = [];
-    this.#connections = new Map();
-    this.#rooms = new Rooms();
-    this.#relay = undefined;
+    this._provider = undefined;
+    this._path = '';
+    this._messages = new Map();
+    this._connects = [];
+    this._disconnects = [];
+    this._connections = new Map();
+    this._rooms = new Rooms();
+    this._relay = undefined;
   }
 
   /** Through the relay when it runs, straight to this process's connections otherwise. */
-  async #send(message: WsRelayMessage): Promise<void> {
-    if (this.#relay === undefined) {
-      this.#deliver(message);
+  private async _send(message: WsRelayMessage): Promise<void> {
+    if (this._relay === undefined) {
+      this._deliver(message);
       return;
     }
-    await this.#relay.publish(message);
+    await this._relay.publish(message);
   }
 
   /** Sends a message to the connections of this process: all of them, or a room's. */
-  #deliver(message: WsRelayMessage): void {
+  private _deliver(message: WsRelayMessage): void {
     const targets =
-      message.room === undefined ? this.#connections.values() : this.#rooms.of(message.room);
+      message.room === undefined ? this._connections.values() : this._rooms.of(message.room);
     for (const connection of targets) {
       connection.send(message.type, message.data);
     }
   }
 
   /** Runs the connect handlers; the first error closes the connection (1008). */
-  async #connect(connection: Connection, within: Within): Promise<boolean> {
+  private async _connect(connection: Connection, within: Within): Promise<boolean> {
     let isOpen = true;
     await within(async () => {
-      for (const plan of this.#connects) {
+      for (const plan of this._connects) {
         const result = await plan.invoke(undefined, localOf(connection));
         if (!result.ok) {
-          this.#logFailure(result);
+          this._logFailure(result);
           connection.close(1008, result.body.name);
           isOpen = false;
           return;
@@ -425,8 +425,8 @@ export class WsServer implements WsSessions {
   }
 
   /** Runs the handler of a message in a context of its own, below the connection's. */
-  async #receive(connection: Connection, message: WsInbound): Promise<void> {
-    const plan = this.#messages.get(message.type);
+  private async _receive(connection: Connection, message: WsInbound): Promise<void> {
+    const plan = this._messages.get(message.type);
     let answer: WsAnswer;
     if (plan === undefined) {
       const result = toErrorResult(
@@ -443,7 +443,7 @@ export class WsServer implements WsSessions {
         wsCall.set('event', message.type);
         return plan.invoke(message.data, localOf(connection));
       });
-      this.#logFailure(result);
+      this._logFailure(result);
       wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
       answer = result.ok ? { data: result.body } : { error: result.body };
     }
@@ -455,7 +455,7 @@ export class WsServer implements WsSessions {
   }
 
   /** Logs the errors of the server's side (5xx); the client's own mistakes are only answered. */
-  #logFailure(result: InvokeResult): void {
+  private _logFailure(result: InvokeResult): void {
     if (!result.ok && result.status >= 500) {
       logger.named('leyyo.websocket.WsServer').error('websocket handler failed', {
         error: result.error,

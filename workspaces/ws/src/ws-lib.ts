@@ -68,8 +68,8 @@ const textOf = (raw: RawData): string =>
  */
 export class WsLibProvider extends WsProvider<WebSocketServer> {
   readonly native: WebSocketServer;
-  #heartbeat: NodeJS.Timeout | undefined;
-  readonly #alive = new WeakSet<WebSocket>();
+  private _heartbeat: NodeJS.Timeout | undefined;
+  private readonly _alive = new WeakSet<WebSocket>();
 
   /** The setup of a ws server: `.wsLib(...)`, `.ws(...)`, `.attach()`. */
   static create(name?: string): WsLibSetup {
@@ -108,20 +108,20 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
           return;
         }
         this.native.handleUpgrade(request, socket, head, (client) => {
-          this.#accept(client, request, sessions);
+          this._accept(client, request, sessions);
         });
       },
     });
-    this.#heartbeat = setInterval(() => {
-      this.#beat();
+    this._heartbeat = setInterval(() => {
+      this._beat();
     }, this.pingIntervalMs);
-    this.#heartbeat.unref();
+    this._heartbeat.unref();
   }
 
   /** Stops the heartbeat and the ws server. */
   async close(): Promise<void> {
-    clearInterval(this.#heartbeat);
-    this.#heartbeat = undefined;
+    clearInterval(this._heartbeat);
+    this._heartbeat = undefined;
     await new Promise<void>((resolve) => {
       this.native.close(() => {
         resolve();
@@ -129,10 +129,10 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     });
   }
 
-  #accept(client: WebSocket, request: IncomingMessage, sessions: WsSessions): void {
-    this.#alive.add(client);
+  private _accept(client: WebSocket, request: IncomingMessage, sessions: WsSessions): void {
+    this._alive.add(client);
     client.on('pong', () => {
-      this.#alive.add(client);
+      this._alive.add(client);
     });
     const send = (frame: Record<string, unknown>): void => {
       if (client.readyState === WebSocket.OPEN) {
@@ -151,7 +151,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
       handshakeOf(request),
     );
     client.on('message', (raw, isBinary) => {
-      const message = this.#read(raw, isBinary, send);
+      const message = this._read(raw, isBinary, send);
       if (message !== undefined) {
         session.receive(message);
       }
@@ -162,7 +162,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
   }
 
   /** The message of a frame; a frame that is not one is answered with `InvalidMessageError`. */
-  #read(
+  private _read(
     raw: RawData,
     isBinary: boolean,
     send: (frame: Record<string, unknown>) => void,
@@ -195,13 +195,13 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
   }
 
   /** Closes the connections that missed the last ping, and pings the others. */
-  #beat(): void {
+  private _beat(): void {
     for (const client of this.native.clients) {
-      if (!this.#alive.has(client)) {
+      if (!this._alive.has(client)) {
         client.terminate();
         continue;
       }
-      this.#alive.delete(client);
+      this._alive.delete(client);
       client.ping();
     }
   }

@@ -134,7 +134,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly pingIntervalMs: number;
   /** Carries broadcasts and rooms to every pod; `undefined` keeps them on this pod. */
   readonly relay: WsRelay | undefined;
-  readonly #origins: ReadonlySet<string> | undefined;
+  private readonly _origins: ReadonlySet<string> | undefined;
 
   /**
    * Takes the technology, the name and the options every WebSocket server shares.
@@ -154,13 +154,13 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.maxPayloadBytes = options.maxPayloadBytes ?? 1_048_576;
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
     this.relay = options.relay;
-    this.#origins =
+    this._origins =
       options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
   }
 
   /** Whether a browser of `origin` may connect; a client without `Origin` (not a browser) may. */
   protected isOriginAllowed(origin: string | undefined): boolean {
-    return origin === undefined || this.#origins === undefined || this.#origins.has(origin);
+    return origin === undefined || this._origins === undefined || this._origins.has(origin);
   }
 
   /**

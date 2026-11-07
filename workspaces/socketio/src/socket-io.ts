@@ -50,7 +50,7 @@ const NO_STATUS = 1005;
  */
 export class SocketIoProvider extends WsProvider<Server> {
   readonly native: Server;
-  readonly #options: SocketIoOptions;
+  private readonly _options: SocketIoOptions;
 
   /** The setup of a Socket.IO server: `.socketIo(...)`, `.ws(...)`, `.attach()`. */
   static create(name?: string): SocketIoSetup {
@@ -70,7 +70,7 @@ export class SocketIoProvider extends WsProvider<Server> {
           options: overridden,
         });
     }
-    this.#options = {
+    this._options = {
       ...given,
       serveClient: false,
       transports: ['websocket'],
@@ -81,15 +81,15 @@ export class SocketIoProvider extends WsProvider<Server> {
         done(isAllowed ? null : 'origin not allowed', isAllowed);
       },
     };
-    this.native = new Server(this.#options);
+    this.native = new Server(this._options);
   }
 
   /** Takes the upgrades of `fullPath` (Socket.IO clients add a trailing slash). */
   start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
-    const engine = new Engine(this.#options);
+    const engine = new Engine(this._options);
     this.native.bind(engine);
     this.native.on('connection', (socket) => {
-      this.#accept(socket, sessions);
+      this._accept(socket, sessions);
     });
     for (const path of [fullPath, `${fullPath}/`]) {
       http.addUpgrade({
@@ -106,7 +106,7 @@ export class SocketIoProvider extends WsProvider<Server> {
     await this.native.close();
   }
 
-  #accept(socket: Socket, sessions: WsSessions): void {
+  private _accept(socket: Socket, sessions: WsSessions): void {
     const session = sessions.open(
       {
         send: (type, data) => {
