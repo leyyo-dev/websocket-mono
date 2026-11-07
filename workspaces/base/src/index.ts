@@ -7,6 +7,12 @@ import './guard.ts';
 export { wsCall, type WsCallFields } from './ws/ws-call.ctx.ts';
 export { InvalidMessageError, MessageNotFoundError } from './ws/errors.ts';
 export {
+  wsMetrics,
+  type MetricFactory,
+  type WsMessageResult,
+  type WsMetrics,
+} from './ws/metrics.ts';
+export {
   handshakeOf,
   WsProvider,
   WsSetup,

@@ -39,3 +39,18 @@ wsServer.toRoom('orders', 'orders.changed', order);
 
 `WsServerHost` mounts the handlers when the application gets ready and closes the connections
 when it drains. Providers run the shared tests of `@leyyo/websocket/testing` (`wsSuite`).
+
+## Metrics
+
+When the application has imported `@leyyo/app-infra`, `WsServerHost` attaches `wsMetrics` before
+it mounts the handlers, and the server is measured on the metrics endpoint:
+
+| Metric                     | Kind    | Labels           |
+| -------------------------- | ------- | ---------------- |
+| `websocket_connections`    | gauge   | `connection`     |
+| `websocket_messages_total` | counter | `type`, `result` |
+
+`connection` is the name of the `ws` provider (its technology by default, e.g. `ws`), `default`
+before one is mounted. `type` is a message type of `@OnMessage`; a type no handler takes is
+counted as `unknown`, so a client never makes a label of its own. `result` is `ok` or `error`.
+Without `@leyyo/app-infra` nothing is measured.

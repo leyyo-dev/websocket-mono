@@ -15,6 +15,7 @@ import {
   logger,
   OnDrain,
   OnReady,
+  packageGuard,
   propagation,
   provider,
   registry,
@@ -26,6 +27,7 @@ import {
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
 import { MessageNotFoundError } from './errors.ts';
+import { wsMetrics } from './metrics.ts';
 import {
   WsProvider,
   type WsAnswer,
@@ -285,6 +287,9 @@ export class WsServer implements WsSessions {
   open(socket: WsSocket, handshake: WsHandshake): WsSession {
     const connection = new Connection(randomUUID(), handshake, socket, this.#rooms);
     this.#connections.set(connection.id, connection);
+    // The provider's name: bounded, and the same on every pod.
+    const server = this.#provider?.name ?? 'default';
+    wsMetrics.opened(server);
     const given = correlation.fromHeaders(handshake.headers);
     // The connection's context lives as long as the connection: its events come from the
     // library's emitters, so they enter it through a bound function.
@@ -309,7 +314,9 @@ export class WsServer implements WsSessions {
         });
       },
       closed: () => {
-        this.#connections.delete(connection.id);
+        if (this.#connections.delete(connection.id)) {
+          wsMetrics.closed(server);
+        }
         for (const room of connection.rooms) {
           this.#rooms.remove(room, connection);
         }
@@ -427,6 +434,8 @@ export class WsServer implements WsSessions {
         asl.correlationId,
       );
       answer = result.ok ? { data: result.body } : { error: result.body };
+      // A type no handler takes comes from the client; it never becomes a label of its own.
+      wsMetrics.handled('unknown', 'error');
     } else {
       // A message runs in a fork of the connection's context: its path and connection id, and
       // the type of a handled message as its own `event`.
@@ -435,6 +444,7 @@ export class WsServer implements WsSessions {
         return plan.invoke(message.data, localOf(connection));
       });
       this.#logFailure(result);
+      wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
       answer = result.ok ? { data: result.body } : { error: result.body };
     }
     if (message.answer !== undefined) {
@@ -466,13 +476,15 @@ export const wsServer = new WsServer();
 
 /**
  * Puts the WebSocket server into the lifecycle: handlers are mounted when the application gets
- * ready; the connections are closed when the application drains.
+ * ready; the connections are closed when the application drains. When the application has
+ * imported `@leyyo/app-infra`, `wsMetrics` measures the connections and the messages.
  */
 @Injectable()
 export class WsServerHost {
-  /** Mounts the handlers, starts the WebSocket server and its relay. */
+  /** Attaches the metrics, mounts the handlers, starts the WebSocket server and its relay. */
   @OnReady()
   async start(): Promise<void> {
+    await this._attachInfra();
     wsServer.mount();
     await wsServer.connectRelay();
   }
@@ -481,5 +493,17 @@ export class WsServerHost {
   @OnDrain()
   async stop(): Promise<void> {
     await wsServer.close();
+  }
+
+  /**
+   * The metrics of `wsMetrics`, when the application has imported `@leyyo/app-infra`; it is never
+   * loaded from here, so an application without it measures nothing.
+   */
+  private async _attachInfra(): Promise<void> {
+    if (!packageGuard.has('@leyyo/app-infra')) {
+      return;
+    }
+    const infra = await import('@leyyo/app-infra');
+    wsMetrics.attach(infra.metrics);
   }
 }
