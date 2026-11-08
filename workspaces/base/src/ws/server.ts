@@ -288,7 +288,7 @@ export class WsServer implements WsSessions {
     const connection = new Connection(randomUUID(), handshake, socket, this._rooms);
     this._connections.set(connection.id, connection);
     // The provider's name: bounded, and the same on every pod.
-    const server = this._provider?.name ?? 'default';
+    const server = this._provider?.name ?? 'main';
     wsMetrics.opened(server);
     const given = correlation.fromHeaders(handshake.headers);
     // The connection's context lives as long as the connection: its events come from the
