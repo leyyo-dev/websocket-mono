@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-pubsub",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Carries the broadcasts and room messages of the Leyyo WebSocket server to every pod, over @leyyo/pubsub",
   "keywords": [
     "leyyo",
@@ -54,13 +54,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.78",
+    "@leyyo/core": "^4.1.109",
     "@leyyo/server": "^4.1.33",
     "@leyyo/websocket": "*",
     "@leyyo/pubsub": "^0.1.8"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.78",
+    "@leyyo/core": "^4.1.109",
     "@leyyo/pubsub": "^0.1.8",
     "@leyyo/server": "^4.1.33",
     "@leyyo/websocket": "*"
