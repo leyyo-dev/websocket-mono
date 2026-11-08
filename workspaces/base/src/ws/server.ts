@@ -23,6 +23,7 @@ import {
   stereotypes,
   toErrorResult,
   token,
+  testResets,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
@@ -473,6 +474,12 @@ function localOf(connection: Connection): (ctx: HandlerContext) => void {
 
 /** The WebSocket side of the process. */
 export const wsServer = new WsServer();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.websocket.server', async () => {
+  await wsServer.close();
+  wsServer.$testReset();
+});
 
 /**
  * Puts the WebSocket server into the lifecycle: handlers are mounted when the application gets

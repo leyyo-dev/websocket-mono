@@ -1,3 +1,5 @@
+import { testResets } from '@leyyo/core';
+
 /** A counter of `@leyyo/app-infra`, as far as the WebSocket server uses it. */
 interface MetricCounter {
   inc(labels: Readonly<Record<string, string>>, value?: number): void;
@@ -82,3 +84,8 @@ class WsMetricsImpl implements WsMetrics {
 
 /** The metrics of the WebSocket server of the process. */
 export const wsMetrics: WsMetrics = new WsMetricsImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.websocket.metrics', () => {
+  wsMetrics.$testReset();
+});
