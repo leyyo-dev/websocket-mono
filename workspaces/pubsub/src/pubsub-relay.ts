@@ -1,11 +1,11 @@
 import { container, DeveloperError, systemInfo, Token } from '@leyyo/core';
-import { PubSub, pubSubs, type Subscription } from '@leyyo/pubsub';
+import { PubsubBase, pubsubs, type Subscription } from '@leyyo/pubsub';
 import type { WsRelay, WsRelayMessage } from '@leyyo/websocket';
 
-/** Options of `pubSubRelay`. */
-export interface PubSubRelayOptions {
-  /** The pub/sub connection, by its name, a DI token or itself (`prv.6.3`); `default` when left out. */
-  readonly pubsub?: string | Token<PubSub> | PubSub;
+/** Options of `pubsubRelay`. */
+export interface PubsubRelayOptions {
+  /** The pub/sub connection, by its name, a DI token or itself (`prv.6.3`); `main` when left out. */
+  readonly pubsub?: string | Token<PubsubBase> | PubsubBase;
   /**
    * The channel the pods of the service share; `<service>.ws-message-sent` by default, the
    * service name from `systemInfo`.
@@ -18,13 +18,13 @@ export interface PubSubRelayOptions {
  * broadcasts and room messages to one channel and sends what arrives there to its own
  * connections. Delivery is at most once, like the sockets themselves.
  */
-export class PubSubRelay implements WsRelay {
-  private readonly _options: PubSubRelayOptions;
-  private _connection: PubSub | undefined;
+export class PubsubRelay implements WsRelay {
+  private readonly _options: PubsubRelayOptions;
+  private _connection: PubsubBase | undefined;
   private _subscription: Subscription | undefined;
 
   /** Takes the connection and the channel. */
-  constructor(options: PubSubRelayOptions = {}) {
+  constructor(options: PubsubRelayOptions = {}) {
     this._options = options;
   }
 
@@ -74,20 +74,21 @@ export class PubSubRelay implements WsRelay {
     await subscription?.stop();
   }
 
-  private _resolve(): PubSub {
+  private _resolve(): PubsubBase {
     const given = this._options.pubsub;
     if (given === undefined || typeof given === 'string') {
-      return pubSubs.get(given);
+      return pubsubs.get(given);
     }
     const value: unknown = given instanceof Token ? container.get(given) : given;
-    if (!(value instanceof PubSub)) {
+    if (!(value instanceof PubsubBase)) {
       throw new DeveloperError(
         'leyyo.websocket.pubsub.not-a-pubsub',
         'The relay needs a pub/sub connection of @leyyo/pubsub',
         { ...(given instanceof Token ? { token: given.toString() } : {}) },
       );
     }
-    return value;
+    // `instanceof` gives the class's type parameters as `any`; the relay needs none of them.
+    return value as PubsubBase;
   }
 
   /** The service name as one kebab-case segment of a channel. */
@@ -101,9 +102,9 @@ export class PubSubRelay implements WsRelay {
 }
 
 /**
- * The relay of `.ws({ relay: pubSubRelay() })`: broadcasts and room messages reach the connections
- * of every pod through a pub/sub connection (`default`, or `pubSubRelay({ pubsub: 'events' })`).
+ * The relay of `.ws({ relay: pubsubRelay() })`: broadcasts and room messages reach the connections
+ * of every pod through a pub/sub connection (`main`, or `pubsubRelay({ pubsub: 'events' })`).
  */
-export function pubSubRelay(options: PubSubRelayOptions = {}): PubSubRelay {
-  return new PubSubRelay(options);
+export function pubsubRelay(options: PubsubRelayOptions = {}): PubsubRelay {
+  return new PubsubRelay(options);
 }
