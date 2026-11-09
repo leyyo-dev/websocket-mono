@@ -98,7 +98,11 @@ const messageDef = builtin('leyyo.websocket.OnMessage', () =>
         throw setupError(
           'leyyo.websocket.invalid-type',
           `A message type is dotted kebab-case such as 'orders.create', and never 'error': '${type}'`,
-          { type },
+          {
+            type,
+            hint: 'A message type is the event name a client sends and answers carry; it is dotted kebab-case, and error is kept for error answers.',
+            fix: "Name the message in dotted kebab-case: @OnMessage('orders.create').",
+          },
         );
       }
     },
@@ -235,7 +239,11 @@ export class WsServer implements WsSessions {
         throw setupError(
           'leyyo.websocket.no-server',
           'There are WebSocket controllers but no WebSocket server; attach one, e.g. WsLibProvider.create().attach()',
-          { controllers: controllers.map((c) => c.name) },
+          {
+            controllers: controllers.map((c) => c.name),
+            hint: 'WebSocket controllers are served by a ws provider; without one their handlers are never reached.',
+            fix: "Attach a ws provider at startup:\nWsLibProvider.create().ws({ path: '/ws' }).attach(); // @leyyo/websocket-ws\nSocketIoProvider.create().ws({ path: '/ws' }).attach(); // @leyyo/websocket-socketio",
+          },
         );
       }
       return undefined;
@@ -245,7 +253,11 @@ export class WsServer implements WsSessions {
       throw setupError(
         'leyyo.websocket.no-http-server',
         `The WebSocket server ${ws.label} runs on the port of an HTTP server; attach one`,
-        { provider: ws.label },
+        {
+          provider: ws.label,
+          hint: 'A WebSocket server takes the upgrades of an HTTP server and shares its port and context path.',
+          fix: "Attach an HTTP server before the ws provider, e.g. NodeHttpProvider.create().http({ port: 8040, contextPath: 'orders-api' }).attach();",
+        },
       );
     }
     const compile = { ...options, joinScope: true };
@@ -260,7 +272,12 @@ export class WsServer implements WsSessions {
           throw setupError(
             'leyyo.websocket.duplicate-message',
             `The message ${type} is taken by both ${other} and ${target}`,
-            { type, targets: [other, target] },
+            {
+              type,
+              targets: [other, target],
+              hint: 'A message type is routed to one handler; two handlers of the same type would leave it unclear which one answers.',
+              fix: `Keep @OnMessage('${type}') on one of ${other} and ${target}, and give the other a type of its own.`,
+            },
           );
         }
         where.set(type, target);

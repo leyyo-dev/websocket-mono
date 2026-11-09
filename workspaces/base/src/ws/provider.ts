@@ -147,7 +147,11 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       throw new DeveloperError(
         'leyyo.websocket.invalid-path',
         `The WebSocket path is kebab-case segments such as '/ws', not '${path}'`,
-        { path },
+        {
+          path,
+          hint: 'The WebSocket path is joined to the context path of the HTTP server and matched on upgrades; it is lowercase kebab-case segments.',
+          fix: "Give a kebab-case path: WsLibProvider.create().ws({ path: '/ws' }).attach(), or leave path out for '/ws'.",
+        },
       );
     }
     this.path = path;

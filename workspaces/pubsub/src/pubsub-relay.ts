@@ -60,7 +60,11 @@ export class PubsubRelay implements WsRelay {
       throw new DeveloperError(
         'leyyo.websocket.pubsub.not-started',
         'The relay publishes once the WebSocket server has started it',
-        { channel: this.channel },
+        {
+          channel: this.channel,
+          hint: 'The WebSocket server starts its relay when it mounts and publishes through it; a relay publishes only after that start.',
+          fix: "Give the relay to the ws provider and send through the server: WsLibProvider.create().ws({ path: '/ws', relay: pubsubRelay() }).attach(); then wsServer.broadcast(type, data) or wsServer.toRoom(room, type, data) once the application is ready, never relay.publish(...) directly.",
+        },
       );
     }
     await this._connection.publish(this.channel, { data: message });
@@ -84,7 +88,11 @@ export class PubsubRelay implements WsRelay {
       throw new DeveloperError(
         'leyyo.websocket.pubsub.not-a-pubsub',
         'The relay needs a pub/sub connection of @leyyo/pubsub',
-        { ...(given instanceof Token ? { token: given.toString() } : {}) },
+        {
+          ...(given instanceof Token ? { token: given.toString() } : {}),
+          hint: 'The relay sends through a PubsubBase connection of @leyyo/pubsub; the pubsub option names one, or gives it or its DI token.',
+          fix: "Pass a pub/sub connection: pubsubRelay({ pubsub: 'events' }) by its name, pubsubRelay() for the main one, or a token whose value is a PubsubBase (e.g. PubsubRedis.create().configure(...).attach()).",
+        },
       );
     }
     // `instanceof` gives the class's type parameters as `any`; the relay needs none of them.
