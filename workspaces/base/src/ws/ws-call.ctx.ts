@@ -17,7 +17,7 @@ export interface WsCallFields {
 
 /** The WebSocket call of the running `ws` context: `wsCall.connectionId`, `wsCall.event`. */
 export const wsCall: AslRuleSet<WsCallFields> = defineAslRules<WsCallFields>(FQN.of('WsCall'), {
-  path: { type: 'text', kinds: ['ws'] },
+  path: { type: 'text', kinds: ['ws'], attribute: 'url.path' },
   connectionId: { type: 'text', kinds: ['ws'] },
   event: { type: 'text', kinds: ['ws'] },
 });
