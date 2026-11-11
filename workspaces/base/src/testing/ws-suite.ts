@@ -160,11 +160,11 @@ export function wsSuite(
     it(`${id(1, 2)} an unknown type is answered, or sent as an error message without an answer`, async () => {
       const client = await open('ada');
       expect(await client.request('orders.nothing', {})).toMatchObject({
-        error: { name: 'MessageNotFoundError', params: { type: 'orders.nothing' } },
+        error: { name: 'leyyo.websocket.MessageNotFoundError', params: { type: 'orders.nothing' } },
       });
       const error = client.next('error');
       client.emit('orders.nothing', {});
-      expect(await error).toMatchObject({ name: 'MessageNotFoundError' });
+      expect(await error).toMatchObject({ name: 'leyyo.websocket.MessageNotFoundError' });
       client.close();
     });
 

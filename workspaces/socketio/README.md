@@ -33,3 +33,7 @@ An event is a message: its name the type, its first argument the data, its ackno
 answer (`{ data }` or `{ error }`). Only the websocket transport is served; Socket.IO's `path`,
 `transports`, `maxHttpBufferSize`, `cors`, `pingInterval`, `allowRequest` and `serveClient` are
 Leyyo's and overridden. `Server` is re-exported, so applications never install Socket.IO themselves.
+
+The path (context path included, `/orders-api/ws`) is reported on the hub as a call endpoint of
+`@leyyo/core` (`websocket.endpoint-declared`, tech `socket.io`, role `server`), and as observed
+with the first connection; metadata only.

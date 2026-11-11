@@ -1,3 +1,5 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { callEndpointTool, hub } from '@leyyo/core';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import type { WsAnswer } from '@leyyo/websocket';
 import { wsSuite, type SuiteClient } from '@leyyo/websocket/testing';
@@ -62,9 +64,44 @@ function connect(url: string, headers: Readonly<Record<string, string>>): Promis
   });
 }
 
+/** What the hub sends up, captured. */
+const sent: { channel: string; data: object }[] = [];
+
+// Before the suite mounts the server, so its path is reported at once.
+beforeAll(() => {
+  hub.use({
+    send: (channel, data) => {
+      sent.push({ channel, data });
+      return Promise.resolve();
+    },
+    request: () => Promise.reject(new Error('no requests in this test')),
+    consume: () => Promise.resolve(() => Promise.resolve()),
+  });
+});
+
+afterAll(async () => {
+  callEndpointTool.$testReset();
+  await hub.stop();
+  hub.$testReset();
+});
+
 wsSuite(
   1,
   (ws) => WsLibProvider.create().ws(ws).attach(),
   (http) => NodeHttpProvider.create().http(http).attach(),
   connect,
 );
+
+describe('[1.2] call endpoints', () => {
+  it('[1.2.1] the path is declared, and observed with the first connection', () => {
+    const endpoint = { area: 'websocket', tech: 'ws', role: 'server', target: '/suite/ws' };
+    expect(callEndpointTool.declared).toContainEqual(endpoint);
+    const of = (channel: string) => sent.filter((s) => s.channel === channel).map((s) => s.data);
+    expect(of('websocket.endpoint-declared')).toEqual([
+      expect.objectContaining({ ...endpoint, kind: 'declared' }),
+    ]);
+    expect(of('websocket.endpoint-observed')).toEqual([
+      expect.objectContaining({ ...endpoint, kind: 'observed' }),
+    ]);
+  });
+});

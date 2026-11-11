@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
+import { callEndpointTool, logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
 import {
   handshakeOf,
@@ -98,8 +98,14 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     });
   }
 
-  /** Takes the upgrades of `fullPath` and starts the heartbeat. */
+  /**
+   * Takes the upgrades of `fullPath` and starts the heartbeat. The path is reported as a call
+   * endpoint (`websocket.endpoint-declared`), and as observed with the first connection.
+   */
   start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
+    const endpoint = { area: 'websocket', tech: 'ws', role: 'server', target: fullPath } as const;
+    callEndpointTool.declare(endpoint);
+    const observe = callEndpointTool.observer(endpoint);
     http.addUpgrade({
       path: fullPath,
       handle: (request, socket, head) => {
@@ -108,6 +114,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
           return;
         }
         this.native.handleUpgrade(request, socket, head, (client) => {
+          observe();
           this._accept(client, request, sessions);
         });
       },

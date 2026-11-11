@@ -61,13 +61,13 @@ no `type`) is answered with an `error` message of `InvalidMessageError`:
 ```jsonc
 { "type": "orders.create", "id": "7", "data": { ... } }        // client → server
 { "type": "orders.create", "replyTo": "7", "data": { ... } }   // the answer, when `id` was given
-{ "type": "error", "replyTo": "7", "data": { "name": "RecordNotFoundError", "message": "...", "params": { ... } } }
+{ "type": "error", "replyTo": "7", "data": { "name": "leyyo.websocket.MessageNotFoundError", "message": "...", "params": { ... } } }
 { "type": "orders.changed", "data": { ... } }                  // server → client, unasked
 ```
 
 Socket.IO carries the same three parts natively: the event name is `type`, the first argument
 `data`, the acknowledgement callback the answer. The acknowledgement gets `{ data }` or `{ error: { name, message,
-params } }`. Socket.IO carries no close codes: its clients only see that the connection closed. Errors are told apart by `name` only (no codes).
+params } }`. Socket.IO carries no close codes: its clients only see that the connection closed. Errors are told apart by `name` only, the FQN of the error class (no codes).
 
 ## Handlers
 
@@ -129,6 +129,20 @@ sockets. A broker is not used: a message for sockets that are gone is not worth 
 
 `WsServerHost` mounts the handlers and registers the upgrade on `@OnReady`; on `@OnDrain` it
 stops taking connections and closes the open ones with 1001 (going away).
+
+## Call endpoints
+
+Each provider reports its path on the hub with `callEndpointTool` of `@leyyo/core` (section 9 of
+leyyo/common-mono's `docs/hooks.md`): `{ area: 'websocket', tech: 'ws' | 'socket.io', role:
+'server', target }`, the target being the mounted path with the context path (`/orders-api/ws`).
+It is declared when the provider starts and observed with the first connection (one boolean write
+per connection). Metadata only: counts and durations are in `wsMetrics`.
+
+- The path only, not the message types: `@OnMessage(type)` would be a natural declaration, but
+  the shape of an event's target (the bare type, or joined to the path) is not decided in
+  `hooks.md`.
+- There is no client in this repository (the tests use the libraries' own clients), so nothing
+  is reported with the `client` role.
 
 ## Tests
 

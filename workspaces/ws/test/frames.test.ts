@@ -59,11 +59,17 @@ describe('[2.1] ws frames', () => {
     for (const bad of ['not json', '[1]', '{"id":1}', '{"type":"echo","id":{}}']) {
       const next = frame();
       socket.send(bad);
-      expect(await next).toMatchObject({ type: 'error', data: { name: 'InvalidMessageError' } });
+      expect(await next).toMatchObject({
+        type: 'error',
+        data: { name: 'leyyo.websocket.InvalidMessageError' },
+      });
     }
     const binary = frame();
     socket.send(Buffer.from('{"type":"echo"}'));
-    expect(await binary).toMatchObject({ type: 'error', data: { name: 'InvalidMessageError' } });
+    expect(await binary).toMatchObject({
+      type: 'error',
+      data: { name: 'leyyo.websocket.InvalidMessageError' },
+    });
     const answer = frame();
     socket.send(JSON.stringify({ type: 'echo', id: 1 }));
     expect(await answer).toEqual({ type: 'echo', replyTo: 1, data: 'echo' });
