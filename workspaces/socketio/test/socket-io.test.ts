@@ -77,12 +77,42 @@ describe('[1.2] call endpoints', () => {
   it('[1.2.1] the path is declared, and observed with the first connection', () => {
     const endpoint = { area: 'websocket', tech: 'socket.io', role: 'server', target: '/suite/ws' };
     expect(callEndpointTool.declared).toContainEqual(endpoint);
-    const of = (channel: string) => sent.filter((s) => s.channel === channel).map((s) => s.data);
+    // The path alone; the message types are endpoints of their own ([1.2.2]).
+    const of = (channel: string) =>
+      sent.filter((s) => s.channel === channel && !('method' in s.data)).map((s) => s.data);
     expect(of('websocket.endpoint-declared')).toEqual([
       expect.objectContaining({ ...endpoint, kind: 'declared' }),
     ]);
     expect(of('websocket.endpoint-observed')).toEqual([
       expect.objectContaining({ ...endpoint, kind: 'observed' }),
     ]);
+  });
+
+  it('[1.2.2] a message type is declared with its type in method, and observed once', () => {
+    const path = { area: 'websocket', tech: 'socket.io', role: 'server', target: '/suite/ws' };
+    const endpoint = { ...path, method: 'orders.one' };
+    expect(callEndpointTool.declared).toContainEqual(endpoint);
+    expect(callEndpointTool.declared).toContainEqual({ ...path, method: 'trace.read' });
+    const of = (channel: string) =>
+      sent
+        .filter((s) => s.channel === channel)
+        .map((s) => s.data)
+        .filter((d) => 'method' in d && d.method === 'orders.one');
+    expect(of('websocket.endpoint-declared')).toEqual([
+      expect.objectContaining({ ...endpoint, kind: 'declared' }),
+    ]);
+    // The suite sent more than two messages of the type; only the first one is reported.
+    expect(of('websocket.endpoint-observed')).toEqual([
+      expect.objectContaining({ ...endpoint, kind: 'observed' }),
+    ]);
+  });
+
+  it('[1.2.3] a type no handler takes and the types sent out are not reported', () => {
+    const methods = callEndpointTool.declared.map((e) => e.method);
+    expect(methods).not.toContain('orders.nothing');
+    expect(methods).not.toContain('news');
+    expect(sent.map((s) => s.data)).not.toContainEqual(
+      expect.objectContaining({ method: 'orders.nothing' }),
+    );
   });
 });

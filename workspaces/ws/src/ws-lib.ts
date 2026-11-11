@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { callEndpointTool, logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
+import { logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
 import {
   handshakeOf,
@@ -68,6 +68,7 @@ const textOf = (raw: RawData): string =>
  */
 export class WsLibProvider extends WsProvider<WebSocketServer> {
   readonly native: WebSocketServer;
+  readonly library = 'ws';
   private _heartbeat: NodeJS.Timeout | undefined;
   private readonly _alive = new WeakSet<WebSocket>();
 
@@ -98,14 +99,8 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     });
   }
 
-  /**
-   * Takes the upgrades of `fullPath` and starts the heartbeat. The path is reported as a call
-   * endpoint (`websocket.endpoint-declared`), and as observed with the first connection.
-   */
+  /** Takes the upgrades of `fullPath` and starts the heartbeat. */
   start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
-    const endpoint = { area: 'websocket', tech: 'ws', role: 'server', target: fullPath } as const;
-    callEndpointTool.declare(endpoint);
-    const observe = callEndpointTool.observer(endpoint);
     http.addUpgrade({
       path: fullPath,
       handle: (request, socket, head) => {
@@ -114,7 +109,6 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
           return;
         }
         this.native.handleUpgrade(request, socket, head, (client) => {
-          observe();
           this._accept(client, request, sessions);
         });
       },

@@ -1,4 +1,4 @@
-import { callEndpointTool, logger, type ProviderFactory } from '@leyyo/core';
+import { logger, type ProviderFactory } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
 import {
   handshakeOf,
@@ -50,6 +50,7 @@ const NO_STATUS = 1005;
  */
 export class SocketIoProvider extends WsProvider<Server> {
   readonly native: Server;
+  readonly library = 'socket.io';
   private readonly _options: SocketIoOptions;
 
   /** The setup of a Socket.IO server: `.socketIo(...)`, `.ws(...)`, `.attach()`. */
@@ -84,24 +85,11 @@ export class SocketIoProvider extends WsProvider<Server> {
     this.native = new Server(this._options);
   }
 
-  /**
-   * Takes the upgrades of `fullPath` (Socket.IO clients add a trailing slash). The path is
-   * reported as a call endpoint (`websocket.endpoint-declared`, without the slash), and as observed
-   * with the first connection.
-   */
+  /** Takes the upgrades of `fullPath` (Socket.IO clients add a trailing slash). */
   start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
-    const endpoint = {
-      area: 'websocket',
-      tech: 'socket.io',
-      role: 'server',
-      target: fullPath,
-    } as const;
-    callEndpointTool.declare(endpoint);
-    const observe = callEndpointTool.observer(endpoint);
     const engine = new Engine(this._options);
     this.native.bind(engine);
     this.native.on('connection', (socket) => {
-      observe();
       this._accept(socket, sessions);
     });
     for (const path of [fullPath, `${fullPath}/`]) {

@@ -15,6 +15,7 @@ import {
 /** A provider that takes no upgrades; the tests open connections on the server themselves. */
 class FakeWsProvider extends WsProvider<undefined> {
   readonly native = undefined;
+  readonly library = 'fake';
 
   static create(): WsSetup<FakeWsProvider> {
     const factory: ProviderFactory<FakeWsProvider, WsSetupOptions> = (o, n) =>

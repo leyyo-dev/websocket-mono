@@ -132,17 +132,22 @@ stops taking connections and closes the open ones with 1001 (going away).
 
 ## Call endpoints
 
-Each provider reports its path on the hub with `callEndpointTool` of `@leyyo/core` (section 9 of
-leyyo/common-mono's `docs/hooks.md`): `{ area: 'websocket', tech: 'ws' | 'socket.io', role:
-'server', target }`, the target being the mounted path with the context path (`/orders-api/ws`).
-It is declared when the provider starts and observed with the first connection (one boolean write
-per connection). Metadata only: counts and durations are in `wsMetrics`.
+`wsServer.mount` reports the path and the message types on the hub with `callEndpointTool` of
+`@leyyo/core` (section 9 of leyyo/common-mono's `docs/hooks.md`), all with `area: 'websocket'`,
+`role: 'server'` and `tech` the provider's `library` (`ws`, `socket.io`):
 
-- The path only, not the message types: `@OnMessage(type)` would be a natural declaration, but
-  the shape of an event's target (the bare type, or joined to the path) is not decided in
-  `hooks.md`.
-- There is no client in this repository (the tests use the libraries' own clients), so nothing
-  is reported with the `client` role.
+- The path, `{ target }`, the mounted path with the context path (`/orders-api/ws`): it stands for
+  the connection, and is observed with the first connection.
+- Each `@OnMessage` type, `{ target, method: type }` (decided 2026-11-11): the same target, the
+  type in `method`, as `hooks.md` defines `method` for a WebSocket event. It is observed with the
+  first message of the type that reaches its handler.
+
+All are declared when the server mounts, before the provider starts; marking one used is one
+boolean write per connection or message. A type no handler takes is not reported (it comes from
+the client), nor are the types the server sends out (`send`, `broadcast`, `toRoom`): role `server`
+is what it serves. Metadata only: counts and durations are in `wsMetrics`. There is no client in
+this repository (the tests use the libraries' own clients), so nothing is reported with the
+`client` role.
 
 ## Tests
 

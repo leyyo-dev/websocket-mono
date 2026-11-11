@@ -128,6 +128,11 @@ export function handshakeOf(request: IncomingMessage): WsHandshake {
  */
 export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly area = 'ws';
+  /**
+   * The library as call endpoints name it, their `tech`: `ws`, `socket.io`. The server reports the
+   * path and the message types with it (`callEndpointTool` of `@leyyo/core`).
+   */
+  abstract readonly library: string;
   /** Below the HTTP server's context path: `/ws`. */
   readonly path: string;
   readonly maxPayloadBytes: number;

@@ -32,6 +32,6 @@ answer carries `replyTo`, an error is of type `error`. The ws library's `server`
 `noServer`, `path` and `maxPayload` are Leyyo's and overridden. `WebSocket` and `WebSocketServer`
 are re-exported, so applications never install ws themselves.
 
-The path (context path included, `/orders-api/ws`) is reported on the hub as a call endpoint of
-`@leyyo/core` (`websocket.endpoint-declared`, tech `ws`, role `server`), and as observed with the
-first connection; metadata only.
+The path (context path included, `/orders-api/ws`) and each `@OnMessage` type (in `method`) are
+reported on the hub as call endpoints of `@leyyo/core` by `@leyyo/websocket`, with tech `ws`
+(`library` of the provider), role `server`; metadata only.

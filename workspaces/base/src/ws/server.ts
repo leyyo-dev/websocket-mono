@@ -3,6 +3,8 @@ import {
   type AnyClass,
   asl,
   builtin,
+  callEndpointTool,
+  type CallEndpointInput,
   compileHandler,
   type CompileOptions,
   correlation,
@@ -132,6 +134,16 @@ export const OnConnect = connectDef.factory(() => connectDef.decorate());
 /** Runs when a connection closed, by either side. */
 export const OnDisconnect = disconnectDef.factory(() => disconnectDef.decorate());
 
+/** The handler of a message type, and the marker of its call endpoint. */
+interface Mounted {
+  readonly plan: HandlerPlan;
+  /** Marks the type used: its first message reports it observed (`callEndpointTool`). */
+  readonly observe: () => void;
+}
+
+/** A marker that marks nothing, until the server reports its endpoints. */
+const noop = (): void => undefined;
+
 /** Runs `fn` in the context of a connection. */
 type Within = (fn: () => Promise<void>) => Promise<void>;
 
@@ -203,7 +215,9 @@ export class WsServer implements WsSessions {
   private _provider: WsProvider | undefined;
   /** The full path the provider was started on, context path included. */
   private _path = '';
-  private _messages = new Map<string, HandlerPlan>();
+  private _messages = new Map<string, Mounted>();
+  /** Marks the path used: the first connection reports it observed (`callEndpointTool`). */
+  private _observePath: () => void = noop;
   private _connects: HandlerPlan[] = [];
   private _disconnects: HandlerPlan[] = [];
   private _connections = new Map<string, Connection>();
@@ -281,7 +295,7 @@ export class WsServer implements WsSessions {
           );
         }
         where.set(type, target);
-        this._messages.set(type, compileHandler(cls, member, compile));
+        this._messages.set(type, { plan: compileHandler(cls, member, compile), observe: noop });
       }
       for (const entry of registry.decoratorsOf(cls, { def: connectDef })) {
         this._connects.push(compileHandler(cls, entry.member ?? '', compile));
@@ -291,6 +305,7 @@ export class WsServer implements WsSessions {
       }
     }
     this._path = `${http.contextPath}${ws.path}`;
+    this._report(ws.library);
     ws.start(http, this._path, this);
     this._provider = ws;
     logger.named('leyyo.websocket.WsServer').info('websocket server mounted', {
@@ -303,6 +318,7 @@ export class WsServer implements WsSessions {
 
   /** Takes a new connection of the provider; the provider calls it. */
   open(socket: WsSocket, handshake: WsHandshake): WsSession {
+    this._observePath();
     const connection = new Connection(randomUUID(), handshake, socket, this._rooms);
     this._connections.set(connection.id, connection);
     // The provider's name: bounded, and the same on every pod.
@@ -400,11 +416,30 @@ export class WsServer implements WsSessions {
     this._provider = undefined;
     this._path = '';
     this._messages = new Map();
+    this._observePath = noop;
     this._connects = [];
     this._disconnects = [];
     this._connections = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
+  }
+
+  /**
+   * Reports the path and the message types on the hub (`callEndpointTool` of `@leyyo/core`): the
+   * path stands for the connection, each type is an endpoint of the path with the type in
+   * `method`. Declared now; observed with the first connection, and the first message of the type.
+   * The types the server sends out (`send`, `broadcast`, `toRoom`) are not reported: role `server`
+   * is what it serves.
+   */
+  private _report(tech: string): void {
+    const path: CallEndpointInput = { area: 'websocket', tech, role: 'server', target: this._path };
+    callEndpointTool.declare(path);
+    this._observePath = callEndpointTool.observer(path);
+    for (const [type, mounted] of this._messages) {
+      const endpoint: CallEndpointInput = { ...path, method: type };
+      callEndpointTool.declare(endpoint);
+      this._messages.set(type, { ...mounted, observe: callEndpointTool.observer(endpoint) });
+    }
   }
 
   /** Through the relay when it runs, straight to this process's connections otherwise. */
@@ -444,9 +479,9 @@ export class WsServer implements WsSessions {
 
   /** Runs the handler of a message in a context of its own, below the connection's. */
   private async _receive(connection: Connection, message: WsInbound): Promise<void> {
-    const plan = this._messages.get(message.type);
+    const mounted = this._messages.get(message.type);
     let answer: WsAnswer;
-    if (plan === undefined) {
+    if (mounted === undefined) {
       const result = toErrorResult(
         new MessageNotFoundError({ type: message.type }),
         asl.correlationId,
@@ -455,11 +490,12 @@ export class WsServer implements WsSessions {
       // A type no handler takes comes from the client; it never becomes a label of its own.
       wsMetrics.handled('unknown', 'error');
     } else {
+      mounted.observe();
       // A message runs in a fork of the connection's context: its path and connection id, and
       // the type of a handled message as its own `event`.
       const result = await asl.fork('ws', () => {
         wsCall.set('event', message.type);
-        return plan.invoke(message.data, localOf(connection));
+        return mounted.plan.invoke(message.data, localOf(connection));
       });
       this._logFailure(result);
       wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');

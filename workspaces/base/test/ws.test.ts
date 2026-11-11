@@ -13,6 +13,7 @@ import {
 /** A provider that only records where it was started. */
 class FakeWsProvider extends WsProvider<undefined> {
   readonly native = undefined;
+  readonly library = 'fake';
   started: string | undefined;
 
   static create(): WsSetup<FakeWsProvider> {
