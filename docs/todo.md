@@ -11,8 +11,10 @@
 
 - [3][low] Socket.IO long polling: needs the HTTP provider to hand on the raw requests of its path
   too.
-- [4][low] Error texts in the connection's language (`localizeErrorReply` of HTTP has no WebSocket
-  twin yet); the answers are in the default language.
+- [4][low] Answer an unknown message type (`MessageNotFoundError`) in the connection's language:
+  it runs no handler, so no middleware sets the language and it is in the default one. The errors
+  of a handler are in the language its middleware set (`@CallerLanguage` reads the upgrade
+  request; suite [1.10], 2026-11-13).
 - [10][low] Swap the token on an open connection: today the credential of the upgrade request is
   verified for each message (2026-11-13), so a client with a new token connects again; a message
   that replaces it for the connection (the `CALL_REQUEST` its messages carry) would keep it open.

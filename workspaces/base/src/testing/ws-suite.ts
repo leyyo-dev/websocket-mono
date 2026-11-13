@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   asl,
   CALL_REQUEST,
+  callLanguage,
   ConflictError,
+  defineEnricher,
+  errorTexts,
+  MapErrorTextSource,
   ErrorDef,
   Field,
   Input,
@@ -67,6 +71,19 @@ class OrderDto {
 }
 
 const USER = token<string>('leyyo.websocket.suite.User');
+
+/** Sets the language of a message from its upgrade request, as a language middleware does. */
+const languageDef = defineEnricher({
+  fqn: 'leyyo.websocket.suite.Language',
+  contexts: ['ws'],
+  callback: (ctx: HandlerContext) => {
+    const language = ctx.find(CALL_REQUEST)?.headers['accept-language'];
+    if (language !== undefined) {
+      callLanguage.set(language);
+    }
+  },
+});
+const SuiteLanguage = languageDef.factory(() => languageDef.decorate());
 const left: string[] = [];
 
 @WsController()
@@ -88,6 +105,7 @@ class SuiteSocket {
   }
 
   @OnMessage('orders.one')
+  @SuiteLanguage()
   @Input(OrderIdDto)
   @Output(OrderDto)
   one(input: OrderIdDto): Promise<OrderDto> {
@@ -204,6 +222,21 @@ export function wsSuite(
       };
       expect(answer.data.request).toEqual({ user: 'ada', header: 'yes', isInAsl: false });
       client.close();
+    });
+
+    it(`${id(1, 10)} an error answers in the language a middleware set for the message`, async () => {
+      errorTexts.use(
+        new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
+      );
+      try {
+        const client = await open('ada', { 'accept-language': 'tr' });
+        expect(await client.request('orders.one', { orderId: 13 })).toMatchObject({
+          error: { name: 'OrderLockedError', message: 'Sipariş 13 kilitli' },
+        });
+        client.close();
+      } finally {
+        errorTexts.$testReset();
+      }
     });
 
     it(`${id(1, 4)} sends to a connection, a room and everyone; disconnect handlers run`, async () => {
