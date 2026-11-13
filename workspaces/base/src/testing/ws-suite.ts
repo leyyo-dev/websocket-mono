@@ -7,6 +7,7 @@ import {
   defineEnricher,
   errorTexts,
   MapErrorTextSource,
+  PipelineSettings,
   ErrorDef,
   Field,
   Input,
@@ -153,7 +154,11 @@ export function wsSuite(
     const http = attachHttp({ port: 0, host: '127.0.0.1', contextPath: 'suite' });
     attach({ path: '/ws', allowedOrigins: [APP], pingIntervalMs: 1_000 });
     httpServer.mount({ controllers: [] });
-    wsServer.mount({ controllers: [SuiteSocket] });
+    // The language enricher of the application runs for every message, a type without a handler too.
+    wsServer.mount({
+      controllers: [SuiteSocket],
+      pipeline: new PipelineSettings().use(languageDef),
+    });
     const address = await http.listen();
     url = `ws://127.0.0.1:${String(address.port)}/suite/ws`;
   });
@@ -267,6 +272,26 @@ export function wsSuite(
       }
       expect(await read()).toBe('Bearer new');
       client.close();
+    });
+
+    it(`${id(1, 13)} a type without a handler answers in the language the application's middleware set`, async () => {
+      errorTexts.use(
+        new MapErrorTextSource({
+          tr: { 'leyyo.websocket.MessageNotFoundError': '{{type}} mesajını alan yok' },
+        }),
+      );
+      try {
+        const client = await open('ada', { 'accept-language': 'tr' });
+        expect(await client.request('orders.nothing', {})).toMatchObject({
+          error: {
+            name: 'leyyo.websocket.MessageNotFoundError',
+            message: 'orders.nothing mesajını alan yok',
+          },
+        });
+        client.close();
+      } finally {
+        errorTexts.$testReset();
+      }
     });
 
     it(`${id(1, 4)} sends to a connection, a room and everyone; disconnect handlers run`, async () => {

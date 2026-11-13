@@ -11,10 +11,6 @@
 
 - [3][low] Socket.IO long polling: needs the HTTP provider to hand on the raw requests of its path
   too.
-- [4][low] Answer an unknown message type (`MessageNotFoundError`) in the connection's language:
-  it runs no handler, so no middleware sets the language and it is in the default one. The errors
-  of a handler are in the language its middleware set (`@CallerLanguage` reads the upgrade
-  request; suite [1.10], 2026-11-13).
 - [8][low] `leyyo generate ws-controller` in leyyo/cli-mono (the `ws` kind of its "later" list).
 - [9][low] A message contract shared with front ends (`@WsApi`, like `@HttpApi`) in a types
   package.

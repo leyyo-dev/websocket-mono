@@ -70,7 +70,9 @@ A browser cannot set headers on a WebSocket: it sends the token in the query
 (`/ws?--authorization=Bearer%20...`), which the JWT scheme reads only with `SECURITY_JWT_QUERY=true`
 (tokens in URLs end up in access logs). The caller middleware run for each message too:
 `@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
-upgrade request, so the errors of a handler come in it. Leave `@Authenticate` off `@OnDisconnect`: it runs after
+upgrade request, so the errors of a handler come in it. A type no handler takes runs the
+application's `ws` enrichers (`pipeline.use(...)`, or the `pipeline` of `wsServer.mount`) before
+its `MessageNotFoundError`, which then comes in the same language. Leave `@Authenticate` off `@OnDisconnect`: it runs after
 the client left, when its token may have expired.
 
 ## Messages of the server

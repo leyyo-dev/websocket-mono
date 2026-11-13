@@ -12,14 +12,17 @@ import {
   correlation,
   defineEndpoint,
   defineHost,
-  type HandlerContext,
+  HandlerContext,
   type HandlerPlan,
   Injectable,
+  type HandlerResult,
   type InvokeResult,
   logger,
   OnDrain,
   OnReady,
   packageGuard,
+  pipeline,
+  type PipelineSettings,
   propagation,
   provider,
   registry,
@@ -241,6 +244,8 @@ export class WsServer implements WsSessions {
   private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
   private _relay: WsRelay | undefined;
+  /** The application's middleware, which a message without a handler runs too. */
+  private _pipeline: PipelineSettings = pipeline;
 
   /** The message types mounted so far. */
   get types(): readonly string[] {
@@ -292,6 +297,7 @@ export class WsServer implements WsSessions {
       );
     }
     const compile = { ...options, joinScope: true };
+    this._pipeline = options.pipeline ?? pipeline;
     const where = new Map<string, string>();
     for (const cls of controllers) {
       for (const entry of registry.decoratorsOf(cls, { def: messageDef })) {
@@ -439,6 +445,7 @@ export class WsServer implements WsSessions {
     this._connections = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
+    this._pipeline = pipeline;
   }
 
   /**
@@ -510,10 +517,7 @@ export class WsServer implements WsSessions {
     if (message.type === 'auth') {
       answer = this._auth(connection, message.data);
     } else if (mounted === undefined) {
-      const result = toErrorResult(
-        new MessageNotFoundError({ type: message.type }),
-        asl.correlationId,
-      );
+      const result = await this._notFound(connection, message.type);
       answer = result.ok ? { data: result.body } : { error: result.body };
       // A type no handler takes comes from the client; it never becomes a label of its own.
       wsMetrics.handled('unknown', 'error');
@@ -568,6 +572,30 @@ export class WsServer implements WsSessions {
       },
     };
     return { data: true };
+  }
+
+  /**
+   * The answer to a type no handler takes, in a fork of the connection's context where the
+   * application's enrichers of `ws` ran first (`@CallerLanguage` sets the language), so it comes
+   * in the connection's language like the errors of a handler. An enricher that fails is skipped.
+   */
+  private _notFound(connection: Connection, type: string): Promise<HandlerResult> {
+    return asl.fork('ws', async () => {
+      const ctx = new HandlerContext({
+        context: 'ws',
+        host: WsServer,
+        member: 'message-not-found',
+        raw: undefined,
+      });
+      localOf(connection)(ctx);
+      const enrichers = this._pipeline.middleware.filter(
+        (m) => m.def.middlewareKind === 'enricher' && (m.def.contexts ?? []).includes('ws'),
+      );
+      for (const m of enrichers) {
+        await Promise.resolve(m.def.invoke(ctx, m.options)).catch(() => undefined);
+      }
+      return toErrorResult(new MessageNotFoundError({ type }), asl.correlationId);
+    });
   }
 
   /** Logs the errors of the server's side (5xx); the client's own mistakes are only answered. */
