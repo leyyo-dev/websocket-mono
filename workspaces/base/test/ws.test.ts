@@ -72,8 +72,16 @@ describe('[2.1] setup', () => {
     });
   });
 
-  it('[2.1.2] a message type is dotted kebab-case and never error', () => {
-    for (const type of ['Orders.create', 'orders_create', 'error', 'orders.']) {
+  it('[2.1.2] a message type is dotted kebab-case and never error, ping, pong or auth', () => {
+    for (const type of [
+      'Orders.create',
+      'orders_create',
+      'error',
+      'ping',
+      'pong',
+      'auth',
+      'orders.',
+    ]) {
       expect(() => {
         class BadSocket {
           @OnMessage(type)

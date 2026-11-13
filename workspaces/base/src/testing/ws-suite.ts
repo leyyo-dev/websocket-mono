@@ -127,6 +127,7 @@ class SuiteSocket {
       request: {
         user: ctx.get(CALL_REQUEST).query['user'],
         header: ctx.get(CALL_REQUEST).headers['x-suite'],
+        authorization: ctx.get(CALL_REQUEST).headers['authorization'],
         isInAsl: asl.find(CALL_REQUEST) !== undefined,
       },
     };
@@ -220,7 +221,7 @@ export function wsSuite(
       const answer = (await client.request('trace.read', {})) as {
         data: { request: Record<string, unknown> };
       };
-      expect(answer.data.request).toEqual({ user: 'ada', header: 'yes', isInAsl: false });
+      expect(answer.data.request).toMatchObject({ user: 'ada', header: 'yes', isInAsl: false });
       client.close();
     });
 
@@ -237,6 +238,35 @@ export function wsSuite(
       } finally {
         errorTexts.$testReset();
       }
+    });
+
+    it(`${id(1, 11)} a ping is answered by the server: pong, or the answer asked for, with its data`, async () => {
+      const client = await open('ada');
+      const pong = client.next('pong');
+      client.emit('ping', { at: 1 });
+      expect(await pong).toEqual({ at: 1 });
+      expect(await client.request('ping', { at: 2 })).toEqual({ data: { at: 2 } });
+      client.close();
+    });
+
+    it(`${id(1, 12)} an auth message replaces the credentials of the open connection`, async () => {
+      const client = await open('ada', { authorization: 'Bearer old' });
+      const read = async (): Promise<unknown> =>
+        (
+          (await client.request('trace.read', {})) as {
+            data: { request: { authorization?: string } };
+          }
+        ).data.request.authorization;
+      expect(await read()).toBe('Bearer old');
+      expect(await client.request('auth', { Authorization: 'Bearer new' })).toEqual({ data: true });
+      expect(await read()).toBe('Bearer new');
+      for (const wrong of [{ cookie: 'x' }, { authorization: 7 }, {}, 'Bearer x']) {
+        expect(await client.request('auth', wrong)).toMatchObject({
+          error: { name: 'leyyo.websocket.InvalidCredentialsMessageError' },
+        });
+      }
+      expect(await read()).toBe('Bearer new');
+      client.close();
     });
 
     it(`${id(1, 4)} sends to a connection, a room and everyone; disconnect handlers run`, async () => {

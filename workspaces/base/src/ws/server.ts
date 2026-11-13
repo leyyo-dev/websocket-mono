@@ -6,6 +6,7 @@ import {
   CALL_REQUEST,
   callEndpointTool,
   type CallEndpointInput,
+  type CallRequest,
   compileHandler,
   type CompileOptions,
   correlation,
@@ -30,7 +31,7 @@ import {
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
-import { MessageNotFoundError } from './errors.ts';
+import { InvalidCredentialsMessageError, MessageNotFoundError } from './errors.ts';
 import { wsMetrics } from './metrics.ts';
 import {
   WsProvider,
@@ -84,6 +85,13 @@ if (!stereotypes.has('ws-controller')) {
 
 const TYPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$/;
 
+/**
+ * The message types of the server itself, never of a handler: `error` (the error of a message
+ * without an answer), `ping` and `pong` (a client's own liveness check, answered by the server),
+ * `auth` (new credentials for the open connection).
+ */
+const RESERVED_TYPES: readonly string[] = ['error', 'ping', 'pong', 'auth'];
+
 const controllerDef = builtin('leyyo.websocket.WsController', () =>
   defineHost({
     fqn: 'leyyo.websocket.WsController',
@@ -97,13 +105,14 @@ const messageDef = builtin('leyyo.websocket.OnMessage', () =>
     fqn: 'leyyo.websocket.OnMessage',
     context: 'ws',
     validate: (type) => {
-      if (!TYPE.test(type) || type === 'error') {
+      if (!TYPE.test(type) || RESERVED_TYPES.includes(type)) {
         throw setupError(
           'leyyo.websocket.invalid-type',
-          `A message type is dotted kebab-case such as 'orders.create', and never 'error': '${type}'`,
+          `A message type is dotted kebab-case such as 'orders.create', and never ${RESERVED_TYPES.join(', ')}: '${type}'`,
           {
             type,
-            hint: 'A message type is the event name a client sends and answers carry; it is dotted kebab-case, and error is kept for error answers.',
+            reserved: RESERVED_TYPES,
+            hint: 'A message type is the event name a client sends and answers carry; it is dotted kebab-case, and the server keeps error, ping, pong and auth for itself.',
             fix: "Name the message in dotted kebab-case: @OnMessage('orders.create').",
           },
         );
@@ -180,13 +189,20 @@ class Connection implements WsConnection {
   readonly rooms = new Set<string>();
   /** Settles once the connect handlers ran; `false` when one failed. */
   ready: Promise<boolean> = Promise.resolve(true);
+  /**
+   * The caller's request of its messages (`CALL_REQUEST`): the upgrade request, with the
+   * credential headers an `auth` message replaced.
+   */
+  request: CallRequest;
 
   constructor(
     readonly id: string,
     readonly handshake: WsHandshake,
     readonly socket: WsSocket,
     private readonly _rooms: Rooms<Connection>,
-  ) {}
+  ) {
+    this.request = handshake;
+  }
 
   send(type: string, data: unknown): void {
     this.socket.send(type, data);
@@ -480,9 +496,20 @@ export class WsServer implements WsSessions {
 
   /** Runs the handler of a message in a context of its own, below the connection's. */
   private async _receive(connection: Connection, message: WsInbound): Promise<void> {
+    if (message.type === 'ping') {
+      // The client's own liveness check: answered here, without a handler or a metric.
+      if (message.answer !== undefined) {
+        message.answer({ data: message.data ?? null });
+      } else {
+        connection.send('pong', message.data ?? null);
+      }
+      return;
+    }
     const mounted = this._messages.get(message.type);
     let answer: WsAnswer;
-    if (mounted === undefined) {
+    if (message.type === 'auth') {
+      answer = this._auth(connection, message.data);
+    } else if (mounted === undefined) {
       const result = toErrorResult(
         new MessageNotFoundError({ type: message.type }),
         asl.correlationId,
@@ -509,6 +536,40 @@ export class WsServer implements WsSessions {
     }
   }
 
+  /**
+   * Takes new credentials for the open connection (`{ authorization: 'Bearer ...' }`): they
+   * replace those headers of its request, so its next messages are verified with them; only the
+   * headers of `credentialHeaders`, as texts. The old ones stay when the message is refused.
+   */
+  private _auth(connection: Connection, data: unknown): WsAnswer {
+    const allowed = this._provider?.credentialHeaders ?? ['authorization'];
+    const entries =
+      typeof data === 'object' && data !== null && !Array.isArray(data)
+        ? Object.entries(data).map(([name, value]): [string, unknown] => [
+            name.toLowerCase(),
+            value,
+          ])
+        : [];
+    const isValid =
+      entries.length > 0 &&
+      entries.every(([name, value]) => allowed.includes(name) && typeof value === 'string');
+    if (!isValid) {
+      const result = toErrorResult(
+        new InvalidCredentialsMessageError({ allowed: allowed.join(',') }),
+        asl.correlationId,
+      );
+      return result.ok ? { data: result.body } : { error: result.body };
+    }
+    connection.request = {
+      ...connection.request,
+      headers: {
+        ...connection.request.headers,
+        ...(Object.fromEntries(entries) as Record<string, string>),
+      },
+    };
+    return { data: true };
+  }
+
   /** Logs the errors of the server's side (5xx); the client's own mistakes are only answered. */
   private _logFailure(result: InvokeResult): void {
     if (!result.ok && result.status >= 500) {
@@ -528,7 +589,7 @@ export class WsServer implements WsSessions {
 function localOf(connection: Connection): (ctx: HandlerContext) => void {
   return (ctx) => {
     ctx.setLocal(WS_CONNECTION, connection);
-    ctx.setLocal(CALL_REQUEST, connection.handshake);
+    ctx.setLocal(CALL_REQUEST, connection.request);
   };
 }
 

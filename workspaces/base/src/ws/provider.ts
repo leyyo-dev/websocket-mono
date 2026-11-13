@@ -63,6 +63,11 @@ export interface WsOptions {
   readonly allowedOrigins?: readonly string[];
   /** Heartbeat; a connection that misses one is closed. 30 000 by default. */
   readonly pingIntervalMs?: number;
+  /**
+   * The headers an `auth` message may replace on an open connection (a new token before the old
+   * one expires); `['authorization']` by default, names in any case.
+   */
+  readonly credentialHeaders?: readonly string[];
 }
 
 /** A message sent to every connection (no `room`) or to a room, on every pod. */
@@ -137,6 +142,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly path: string;
   readonly maxPayloadBytes: number;
   readonly pingIntervalMs: number;
+  /** The headers an `auth` message may replace, in lower case. */
+  readonly credentialHeaders: readonly string[];
   /** Carries broadcasts and rooms to every pod; `undefined` keeps them on this pod. */
   readonly relay: WsRelay | undefined;
   private readonly _origins: ReadonlySet<string> | undefined;
@@ -162,6 +169,9 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.path = path;
     this.maxPayloadBytes = options.maxPayloadBytes ?? 1_048_576;
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
+    this.credentialHeaders = (options.credentialHeaders ?? ['authorization']).map((h) =>
+      h.toLowerCase(),
+    );
     this.relay = options.relay;
     this._origins =
       options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);

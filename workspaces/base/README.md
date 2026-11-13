@@ -45,8 +45,12 @@ when it drains. Providers run the shared tests of `@leyyo/websocket/testing` (`w
 Every call of a connection carries the upgrade request it came in with as `CALL_REQUEST` of
 `@leyyo/core`, so `@Authenticate` of `@leyyo/security` and the caller middleware of
 `@leyyo/caller` work as they do on HTTP. A credential is verified for each message: a token that
-expired or was revoked while the connection is open is refused (401) from that message on, and
-the client connects again with a new one. On `@OnConnect` it refuses the connection (1008).
+expired or was revoked while the connection is open is refused (401) from that message on. Before
+it expires the client sends the new one in an `auth` message, `{ type: 'auth', data: {
+authorization: 'Bearer ...' } }`: it replaces that header for the next messages of the connection
+(only the headers of `credentialHeaders` of `.ws(...)`, `['authorization']` by default; anything
+else is `InvalidCredentialsMessageError`, and the old credentials stay). It is verified with the
+next message that needs it. On `@OnConnect` `@Authenticate` refuses the connection (1008).
 
 ```ts
 @WsController()
@@ -68,6 +72,15 @@ A browser cannot set headers on a WebSocket: it sends the token in the query
 `@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
 upgrade request, so the errors of a handler come in it. Leave `@Authenticate` off `@OnDisconnect`: it runs after
 the client left, when its token may have expired.
+
+## Messages of the server
+
+`error`, `ping`, `pong` and `auth` belong to the server; no `@OnMessage` takes them. Next to the
+heartbeat of the protocol (ping frames every `pingIntervalMs`, which a browser answers without its
+code seeing them; Socket.IO's own heartbeat), a client checks the connection itself with `ping`:
+the server answers it with `pong` and the same data, or as the answer the client asked for, without
+a handler or a metric. `error` carries the error of a message sent without asking for an answer;
+`auth` is above.
 
 ## Metrics
 

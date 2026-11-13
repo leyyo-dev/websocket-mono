@@ -8,6 +8,14 @@ import { FQN } from '../fqn.ts';
 })
 export class MessageNotFoundError extends NotFoundError {}
 
+/** An `auth` message carries something else than the credential headers of the connection. */
+@ErrorDef({
+  message: 'The credentials cannot be taken',
+  group: 'validation',
+  fqn: FQN.of('InvalidCredentialsMessageError'),
+})
+export class InvalidCredentialsMessageError extends BadRequestError {}
+
 /** A frame that is not a message: not JSON, or without a `type`. */
 @ErrorDef({
   message: 'The message cannot be read',
