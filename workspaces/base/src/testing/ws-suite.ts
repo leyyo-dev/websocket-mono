@@ -6,6 +6,7 @@ import {
   ConflictError,
   defineEnricher,
   errorTexts,
+  languagePolicy,
   MapErrorTextSource,
   PipelineSettings,
   ErrorDef,
@@ -73,14 +74,18 @@ class OrderDto {
 
 const USER = token<string>('leyyo.websocket.suite.User');
 
-/** Sets the language of a message from its upgrade request, as a language middleware does. */
+/**
+ * Sets the language of a message from its upgrade request, as a language middleware does: the tag
+ * the language policy of leyyo/core negotiates.
+ */
 const languageDef = defineEnricher({
   fqn: 'leyyo.websocket.suite.Language',
   contexts: ['ws'],
   callback: (ctx: HandlerContext) => {
-    const language = ctx.find(CALL_REQUEST)?.headers['accept-language'];
-    if (language !== undefined) {
-      callLanguage.set(language);
+    const header = ctx.find(CALL_REQUEST)?.headers['accept-language'];
+    const tag = header === undefined ? undefined : languagePolicy.negotiate(header);
+    if (tag !== undefined) {
+      callLanguage.set(tag);
     }
   },
 });
@@ -291,6 +296,35 @@ export function wsSuite(
         client.close();
       } finally {
         errorTexts.$testReset();
+      }
+    });
+
+    it(`${id(1, 14)} an error answers in the locale the language policy accepted`, async () => {
+      errorTexts.use(
+        new MapErrorTextSource({
+          pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' },
+          'pt-BR': { OrderLockedError: 'Pedido {{orderId}} travado' },
+        }),
+      );
+      const ask = async (): Promise<unknown> => {
+        const client = await open('ada', { 'accept-language': 'pt-br' });
+        const answer = await client.request('orders.one', { orderId: 13 });
+        client.close();
+        return answer;
+      };
+      try {
+        // The default policy of leyyo/core keeps the language only.
+        expect(await ask()).toMatchObject({ error: { message: 'Pedido 13 bloqueado' } });
+        // A locale package's policy (@leyyo/i18n-locale) keeps the region.
+        languagePolicy.use({
+          accept: (tag) => new Intl.Locale(tag).toString(),
+          negotiate: (header) => new Intl.Locale(header).toString(),
+          languageOf: (tag) => new Intl.Locale(tag).language,
+        });
+        expect(await ask()).toMatchObject({ error: { message: 'Pedido 13 travado' } });
+      } finally {
+        errorTexts.$testReset();
+        languagePolicy.$testReset();
       }
     });
 
