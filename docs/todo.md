@@ -13,8 +13,6 @@
   too.
 - [4][low] Error texts in the connection's language (`localizeErrorReply` of HTTP has no WebSocket
   twin yet); the answers are in the default language.
-- [5][low] `@Authenticate` and the other `ws` middleware of leyyo/caller-mono, once they take `ws`
-  calls.
 - [6][low] GraphQL subscriptions (leyyo/graphql-mono) on this area.
 - [7][low] `@leyyo/scheduler-ws` (live progress) on this area.
 - [8][low] `leyyo generate ws-controller` in leyyo/cli-mono (the `ws` kind of its "later" list).

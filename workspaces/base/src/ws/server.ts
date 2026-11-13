@@ -3,6 +3,7 @@ import {
   type AnyClass,
   asl,
   builtin,
+  CALL_REQUEST,
   callEndpointTool,
   type CallEndpointInput,
   compileHandler,
@@ -518,10 +519,16 @@ export class WsServer implements WsSessions {
   }
 }
 
-/** Gives the handler context of a call its connection, outside the async local storage. */
+/**
+ * Gives the handler context of a call its connection and, as `CALL_REQUEST` of `@leyyo/core`, the
+ * upgrade request it came in with, outside the async local storage: middleware that reads the
+ * caller's credentials or headers (`@Authenticate`, the caller enrichers) reads it for every
+ * message, so a token that expired or was revoked since the connection opened is refused.
+ */
 function localOf(connection: Connection): (ctx: HandlerContext) => void {
   return (ctx) => {
     ctx.setLocal(WS_CONNECTION, connection);
+    ctx.setLocal(CALL_REQUEST, connection.handshake);
   };
 }
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   asl,
+  CALL_REQUEST,
   ConflictError,
   ErrorDef,
   Field,
@@ -105,6 +106,11 @@ class SuiteSocket {
       connectionId: ctx.get(WS_CONNECTION).id,
       call: { path: wsCall.path, connectionId: wsCall.connectionId, event: wsCall.event },
       isConnectionInAsl: asl.find(WS_CONNECTION) !== undefined,
+      request: {
+        user: ctx.get(CALL_REQUEST).query['user'],
+        header: ctx.get(CALL_REQUEST).headers['x-suite'],
+        isInAsl: asl.find(CALL_REQUEST) !== undefined,
+      },
     };
   }
 }
@@ -188,6 +194,15 @@ export function wsSuite(
         event: 'trace.read',
       });
       expect(answer.data.isConnectionInAsl).toBe(false);
+      client.close();
+    });
+
+    it(`${id(1, 9)} every message carries the upgrade request as CALL_REQUEST, out of the async local storage`, async () => {
+      const client = await open('ada', { 'x-suite': 'yes' });
+      const answer = (await client.request('trace.read', {})) as {
+        data: { request: Record<string, unknown> };
+      };
+      expect(answer.data.request).toEqual({ user: 'ada', header: 'yes', isInAsl: false });
       client.close();
     });
 

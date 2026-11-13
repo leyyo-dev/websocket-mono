@@ -40,6 +40,33 @@ wsServer.toRoom('orders', 'orders.changed', order);
 `WsServerHost` mounts the handlers when the application gets ready and closes the connections
 when it drains. Providers run the shared tests of `@leyyo/websocket/testing` (`wsSuite`).
 
+## Authentication
+
+Every call of a connection carries the upgrade request it came in with as `CALL_REQUEST` of
+`@leyyo/core`, so `@Authenticate` of `@leyyo/security` and the caller middleware of
+`@leyyo/caller` work as they do on HTTP. A credential is verified for each message: a token that
+expired or was revoked while the connection is open is refused (401) from that message on, and
+the client connects again with a new one. On `@OnConnect` it refuses the connection (1008).
+
+```ts
+@WsController()
+export class OrderSocket {
+  @OnConnect()
+  @Authenticate()
+  joined(_input: undefined, ctx: HandlerContext): void { ... }
+
+  @OnMessage('orders.create')
+  @Authenticate()
+  @HasPermission('orders:create')
+  create(input: CreateOrder): Promise<Order> { ... }
+}
+```
+
+A browser cannot set headers on a WebSocket: it sends the token in the query
+(`/ws?--authorization=Bearer%20...`), which the JWT scheme reads only with `SECURITY_JWT_QUERY=true`
+(tokens in URLs end up in access logs). Leave `@Authenticate` off `@OnDisconnect`: it runs after
+the client left, when its token may have expired.
+
 ## Metrics
 
 When the application has imported `@leyyo/app-infra`, `WsServerHost` attaches `wsMetrics` before
