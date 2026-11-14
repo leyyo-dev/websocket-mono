@@ -23,7 +23,7 @@
 The WebSocket server of the Leyyo platform for Node.js: the `ws` area and its providers. The
 design is in `docs/design.md`.
 
-Workspaces (all share one version):
+Workspaces (each versions on its own):
 
 - `workspaces/base`: `@leyyo/websocket`, the area, the handlers and the server (`x-be-component`).
 - `workspaces/ws`: `@leyyo/websocket-ws`, the provider on the ws library (`x-be-component`).
