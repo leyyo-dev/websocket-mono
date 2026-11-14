@@ -78,7 +78,7 @@ export class SocketIoProvider extends WsProvider<Server> {
       maxHttpBufferSize: this.maxPayloadBytes,
       pingInterval: this.pingIntervalMs,
       allowRequest: (request, done) => {
-        const isAllowed = this.isOriginAllowed(request.headers.origin);
+        const isAllowed = this.isOriginAllowed(request.headers.origin, request.headers.host);
         done(isAllowed ? null : 'origin not allowed', isAllowed);
       },
     };
@@ -111,6 +111,12 @@ export class SocketIoProvider extends WsProvider<Server> {
     const session = sessions.open(
       {
         send: (type, data) => {
+          // The bytes waiting on the connection's socket (only the websocket transport is served):
+          // a client that reads slower than it is sent to is disconnected, never buffered without end.
+          if (socket.request.socket.writableLength > this.maxBufferedBytes) {
+            socket.disconnect(true);
+            return;
+          }
           socket.emit(type, data);
         },
         close: () => {

@@ -1,41 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config, provider, type ProviderFactory } from '@leyyo/core';
+import { config, provider } from '@leyyo/core';
 import { MetricsService } from '@leyyo/app-infra';
 import { MemoryHttpProvider } from '@leyyo/server';
-import {
-  OnMessage,
-  WsController,
-  wsMetrics,
-  WsProvider,
-  wsServer,
-  WsSetup,
-  type WsInbound,
-  type WsSetupOptions,
-} from '@leyyo/websocket';
-
-/** A provider that takes no upgrades; the test opens connections on the server itself. */
-class FakeWsProvider extends WsProvider<undefined> {
-  readonly native = undefined;
-  readonly library = 'fake';
-
-  static create(name?: string): WsSetup<FakeWsProvider> {
-    const factory: ProviderFactory<FakeWsProvider, WsSetupOptions> = (o, n) =>
-      new FakeWsProvider(n, o);
-    return new WsSetup(name, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<WsSetupOptions>) {
-    super('fake', name, options.ws);
-  }
-
-  start(): void {
-    // Connections come from wsServer.open in the test.
-  }
-
-  close(): Promise<void> {
-    return Promise.resolve();
-  }
-}
+import { OnMessage, WsController, wsMetrics, wsServer, type WsInbound } from '@leyyo/websocket';
+import { FakeWsProvider } from './fake.ts';
 
 @WsController()
 class StockSocket {

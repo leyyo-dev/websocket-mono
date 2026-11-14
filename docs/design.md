@@ -42,12 +42,19 @@ The `ws` library's method is `.wsLib(...)`, because `.ws(...)` is the area's met
 
 Leyyo options (`.ws(...)`), the same type for every provider:
 
-| Option            | Default | Meaning                                                |
-| ----------------- | ------- | ------------------------------------------------------ |
-| `path`            | `/ws`   | below the HTTP server's context path: `/orders-api/ws` |
-| `maxPayloadBytes` | 1 MB    | a larger message closes the connection (1009)          |
-| `allowedOrigins`  | any     | the `Origin` values a browser may connect from         |
-| `pingIntervalMs`  | 30 000  | heartbeat; a connection that misses one is closed      |
+| Option                | Default     | Meaning                                                                                                                                                                 |
+| --------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`                | `/ws`       | below the HTTP server's context path: `/orders-api/ws`                                                                                                                  |
+| `maxPayloadBytes`     | 1 MB        | a larger message closes the connection (1009)                                                                                                                           |
+| `allowedOrigins`      | same origin | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way) |
+| `pingIntervalMs`      | 30 000      | heartbeat; a connection that misses one is closed                                                                                                                       |
+| `isBaggageTrusted`    | off         | whether the upgrade's W3C `baggage` header sets context fields of the connection; the trace context is read either way                                                  |
+| `maxMessagesInFlight` | 32          | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                            |
+| `maxBufferedBytes`    | 4 MB        | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                   |
+| `closeTimeoutMs`      | 5 000       | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                  |
+
+A connection takes sends, broadcasts and room messages only once its `@OnConnect` handlers
+passed; `join` of a connection that closed is ignored.
 
 Options of the library that Leyyo owns are overridden, with a warning at start: `ws`'s
 `server`, `port`, `noServer`, `path`, `maxPayload`; Socket.IO's `path`, `transports` (websocket
@@ -128,7 +135,8 @@ sockets. A broker is not used: a message for sockets that are gone is not worth 
 ## Lifecycle
 
 `WsServerHost` mounts the handlers and registers the upgrade on `@OnReady`; on `@OnDrain` it
-stops taking connections and closes the open ones with 1001 (going away).
+stops taking connections and closes the open ones with 1001 (going away), waiting at most
+`closeTimeoutMs` for their close handshakes before it cuts the rest.
 
 ## Call endpoints
 

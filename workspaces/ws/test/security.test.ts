@@ -1,0 +1,269 @@
+import { connect } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { defineAslRules, provider, type HandlerContext } from '@leyyo/core';
+import { httpServer } from '@leyyo/server';
+import { NodeHttpProvider } from '@leyyo/server-node';
+import {
+  OnConnect,
+  OnMessage,
+  WS_CONNECTION,
+  WsController,
+  wsServer,
+  type WsOptions,
+} from '@leyyo/websocket';
+import { WebSocket, WsLibProvider } from '@leyyo/websocket-ws';
+
+/** A propagated field, as a service declares one. */
+const callTenant = defineAslRules<{ tenantId: string }>('test.websocket.Tenant', {
+  tenantId: { type: 'text', propagate: true },
+});
+
+/** A promise the test opens by hand. */
+interface Gate {
+  readonly wait: Promise<void>;
+  open(): void;
+}
+
+function gateOf(): Gate {
+  let open = (): void => undefined;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
+
+let connectGate = gateOf();
+let connectEntered = gateOf();
+let holdGate = gateOf();
+let joinGate = gateOf();
+let joined: boolean | undefined;
+
+@WsController()
+class GuardedSocket {
+  @OnConnect()
+  async joined(_input: undefined, ctx: HandlerContext): Promise<void> {
+    const connection = ctx.get(WS_CONNECTION);
+    if (connection.handshake.query['user'] === 'slow') {
+      connectEntered.open();
+      await connectGate.wait;
+    }
+  }
+
+  @OnMessage('tenant.read')
+  tenant(): string | null {
+    return callTenant.tenantId ?? null;
+  }
+
+  @OnMessage('hold')
+  async hold(): Promise<string> {
+    await holdGate.wait;
+    return 'held';
+  }
+
+  @OnMessage('join.later')
+  async later(_input: undefined, ctx: HandlerContext): Promise<boolean> {
+    const connection = ctx.get(WS_CONNECTION);
+    await joinGate.wait;
+    connection.join('late');
+    joined = connection.rooms.has('late');
+    return joined;
+  }
+}
+
+/** A raw client: its frames, in order, and its close code. */
+async function open(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<{ socket: WebSocket; frames: unknown[]; closed: Promise<number> }> {
+  const socket = new WebSocket(url, { headers });
+  const frames: unknown[] = [];
+  socket.on('message', (raw) => {
+    frames.push(JSON.parse((raw as Buffer).toString('utf8')));
+  });
+  const closed = new Promise<number>((resolve) => {
+    socket.once('close', resolve);
+  });
+  await new Promise((resolve, reject) => {
+    socket.once('open', resolve);
+    socket.once('error', reject);
+  });
+  return { socket, frames, closed };
+}
+
+/** Starts the servers with these ws options; gives the URL and the port. */
+async function serve(ws: WsOptions): Promise<{ url: string; port: number }> {
+  const http = NodeHttpProvider.create().http({ port: 0, host: '127.0.0.1' }).attach();
+  WsLibProvider.create().ws(ws).attach();
+  httpServer.mount({ controllers: [] });
+  wsServer.mount({ controllers: [GuardedSocket] });
+  const address = await http.listen();
+  return { url: `ws://127.0.0.1:${String(address.port)}/ws`, port: address.port };
+}
+
+async function stop(): Promise<void> {
+  await wsServer.close();
+  wsServer.$testReset();
+  await httpServer.close();
+  httpServer.$testReset();
+  provider.$testClear('ws');
+  provider.$testClear('http-server');
+}
+
+/** Asks a message and waits for its answer. */
+function ask(socket: WebSocket, type: string): Promise<unknown> {
+  const id = `${type}-${String(Math.random())}`;
+  return new Promise((resolve) => {
+    const take = (raw: Buffer): void => {
+      const frame = JSON.parse(raw.toString('utf8')) as { replyTo?: string; data: unknown };
+      if (frame.replyTo === id) {
+        socket.off('message', take);
+        resolve(frame.data);
+      }
+    };
+    socket.on('message', take);
+    socket.send(JSON.stringify({ type, id }));
+  });
+}
+
+describe('[3.1] connection guards', () => {
+  let url = '';
+  let port = 0;
+
+  beforeAll(async () => {
+    ({ url, port } = await serve({ maxPayloadBytes: 256, maxMessagesInFlight: 2 }));
+  });
+
+  afterAll(stop);
+
+  it('[3.1.1] a frame larger than the limit closes the connection (1009); the process goes on', async () => {
+    const { socket, closed } = await open(url);
+    socket.send('x'.repeat(1024));
+    expect(await closed).toBe(1009);
+    const next = await open(url);
+    expect(await ask(next.socket, 'tenant.read')).toBeNull();
+    next.socket.close();
+  });
+
+  it('[3.1.2] without allowedOrigins only a browser of the same origin connects', async () => {
+    await expect(open(url, { origin: 'https://evil.test' })).rejects.toBeDefined();
+    await expect(open(url, { origin: `http://localhost:${String(port)}` })).rejects.toBeDefined();
+    const same = await open(url, { origin: `http://127.0.0.1:${String(port)}` });
+    same.socket.close();
+    const noBrowser = await open(url);
+    noBrowser.socket.close();
+  });
+
+  it('[3.1.3] broadcasts and sends reach a connection only after its connect handlers passed', async () => {
+    connectGate = gateOf();
+    connectEntered = gateOf();
+    const client = await open(`${url}?user=slow`);
+    await connectEntered.wait;
+    await wsServer.broadcast('early', 1);
+    connectGate.open();
+    expect(await ask(client.socket, 'tenant.read')).toBeNull();
+    await wsServer.broadcast('late', 2);
+    const unasked = (): unknown[] =>
+      client.frames.filter((f) => (f as { type: string }).type !== 'tenant.read');
+    await expect.poll(unasked).toEqual([{ type: 'late', data: 2 }]);
+    client.socket.close();
+  });
+
+  it('[3.1.4] a connection that closed never joins a room again', async () => {
+    joinGate = gateOf();
+    joined = undefined;
+    // The connections of the tests before have closed on the server too.
+    await expect.poll(() => wsServer.size).toBe(0);
+    const client = await open(url);
+    await expect.poll(() => wsServer.size).toBe(1);
+    client.socket.send(JSON.stringify({ type: 'join.later' }));
+    client.socket.close();
+    await client.closed;
+    await expect.poll(() => wsServer.size).toBe(0);
+    joinGate.open();
+    await expect.poll(() => joined).toBe(false);
+  });
+
+  it('[3.1.5] more messages in flight than the limit close the connection (1008)', async () => {
+    holdGate = gateOf();
+    const client = await open(url);
+    for (let index = 0; index < 3; index += 1) {
+      client.socket.send(JSON.stringify({ type: 'hold' }));
+    }
+    expect(await client.closed).toBe(1008);
+    holdGate.open();
+  });
+
+  it("[3.1.6] the upgrade's baggage header is not read by default", async () => {
+    const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
+    expect(await ask(client.socket, 'tenant.read')).toBeNull();
+    client.socket.close();
+  });
+});
+
+describe('[3.2] trusted baggage', () => {
+  let url = '';
+
+  beforeAll(async () => {
+    ({ url } = await serve({ isBaggageTrusted: true }));
+  });
+
+  afterAll(stop);
+
+  it("[3.2.1] with isBaggageTrusted the upgrade's baggage sets the connection's fields", async () => {
+    const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
+    expect(await ask(client.socket, 'tenant.read')).toBe('t-3');
+    client.socket.close();
+  });
+});
+
+describe('[3.3] slow clients and shutdown', () => {
+  let url = '';
+  let port = 0;
+
+  beforeAll(async () => {
+    ({ url, port } = await serve({ maxBufferedBytes: 262_144, closeTimeoutMs: 200 }));
+  });
+
+  afterAll(stop);
+
+  it('[3.3.1] a client that reads slower than it is sent to is closed (1013), not buffered without end', async () => {
+    const client = await open(url);
+    await expect.poll(() => wsServer.size).toBe(1);
+    client.socket.pause();
+    const chunk = 'x'.repeat(65_536);
+    for (let index = 0; index < 200; index += 1) {
+      await wsServer.broadcast('bulk', chunk);
+    }
+    client.socket.resume();
+    expect(await client.closed).toBe(1013);
+    expect(client.frames.length).toBeLessThan(200);
+  });
+
+  // The last test: it closes the server.
+  it('[3.3.2] shutdown closes a connection with 1001 and cuts one that never answers it', async () => {
+    const socket = connect(port, '127.0.0.1');
+    let received = '';
+    socket.setEncoding('latin1');
+    socket.on('data', (chunk: string) => {
+      received += chunk;
+    });
+    socket.on('error', () => undefined);
+    const ended = new Promise<void>((resolve) => {
+      socket.once('close', () => {
+        resolve();
+      });
+    });
+    // A handshake by hand; the client never sends a frame, not even the answer to a close.
+    socket.write(
+      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${String(port)}\r\nConnection: Upgrade\r\n` +
+        'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
+    );
+    await expect.poll(() => wsServer.size).toBe(1);
+    const startedAt = Date.now();
+    await wsServer.close();
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+    await ended;
+    expect(received).toContain('\u0003\u00e9going away');
+  });
+});

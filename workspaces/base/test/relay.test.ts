@@ -1,40 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineAslRules, provider, type ProviderFactory } from '@leyyo/core';
+import { defineAslRules, provider } from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnConnect,
   WsController,
-  WsProvider,
   wsServer,
-  WsSetup,
   type WsRelay,
   type WsRelayMessage,
-  type WsSetupOptions,
 } from '@leyyo/websocket';
-
-/** A provider that takes no upgrades; the tests open connections on the server themselves. */
-class FakeWsProvider extends WsProvider<undefined> {
-  readonly native = undefined;
-  readonly library = 'fake';
-
-  static create(): WsSetup<FakeWsProvider> {
-    const factory: ProviderFactory<FakeWsProvider, WsSetupOptions> = (o, n) =>
-      new FakeWsProvider(n, o);
-    return new WsSetup(undefined, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<WsSetupOptions>) {
-    super('fake', name, options.ws);
-  }
-
-  start(): void {
-    // Connections come from wsServer.open in the tests.
-  }
-
-  close(): Promise<void> {
-    return Promise.resolve();
-  }
-}
+import { FakeWsProvider } from './fake.ts';
 
 /** A relay that keeps what it was given; `echo` hands it back like a pub/sub would. */
 class RecordingRelay implements WsRelay {
@@ -64,8 +38,11 @@ class RecordingRelay implements WsRelay {
   }
 }
 
-/** Opens a connection with a socket that records what it is sent. */
-function connect(): { type: string; data: unknown }[] {
+/**
+ * Opens a connection with a socket that records what it is sent, once its connect handlers ran:
+ * only then do broadcasts reach it.
+ */
+async function connect(): Promise<{ type: string; data: unknown }[]> {
   const sent: { type: string; data: unknown }[] = [];
   wsServer.open(
     {
@@ -76,6 +53,7 @@ function connect(): { type: string; data: unknown }[] {
     },
     { path: '/ws', query: {}, headers: {} },
   );
+  await new Promise((resolve) => setImmediate(resolve));
   return sent;
 }
 
@@ -99,7 +77,7 @@ afterEach(async () => {
 describe('[4.1] relay', () => {
   it('[4.1.1] without a relay, broadcast reaches the connections of this process', async () => {
     await mount(undefined);
-    const sent = connect();
+    const sent = await connect();
     await wsServer.broadcast('all', { n: 1 });
     expect(sent).toEqual([{ type: 'all', data: { n: 1 } }]);
   });
@@ -107,7 +85,7 @@ describe('[4.1] relay', () => {
   it('[4.1.2] with a relay, broadcast and toRoom go to it and arrive when it delivers', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
-    const sent = connect();
+    const sent = await connect();
     await wsServer.broadcast('all', { n: 1 });
     await wsServer.toRoom('users.bob', 'news', { to: 'bob' });
     expect(relay.published).toEqual([
@@ -145,7 +123,8 @@ describe('[4.2] propagation', () => {
       }
     }
     MemoryHttpProvider.create().http({ contextPath: 'app' }).attach();
-    FakeWsProvider.create().attach();
+    // Only a trusted caller's baggage is read (`isBaggageTrusted`).
+    FakeWsProvider.create().ws({ isBaggageTrusted: true }).attach();
     wsServer.mount({ controllers: [TenantSocket] });
     wsServer.open(
       { send: () => undefined, close: () => undefined },

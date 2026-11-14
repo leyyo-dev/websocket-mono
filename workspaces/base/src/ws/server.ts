@@ -31,6 +31,7 @@ import {
   toErrorResult,
   token,
   testResets,
+  tracing,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
@@ -60,7 +61,7 @@ export interface WsConnection {
   send(type: string, data: unknown): void;
   /** Closes the connection; 1000 (normal) by default. */
   close(code?: number, reason?: string): void;
-  /** Puts it in a room of this process, for `wsServer.toRoom`. */
+  /** Puts it in a room of this process, for `wsServer.toRoom`; ignored once it closed. */
   join(room: string): void;
   leave(room: string): void;
 }
@@ -192,6 +193,12 @@ class Connection implements WsConnection {
   readonly rooms = new Set<string>();
   /** Settles once the connect handlers ran; `false` when one failed. */
   ready: Promise<boolean> = Promise.resolve(true);
+  /** Whether its connect handlers all passed: only then do sends and broadcasts reach it. */
+  isReady = false;
+  /** Whether the socket closed: it never joins a room again. */
+  isClosed = false;
+  /** Its messages whose handlers run now. */
+  inFlight = 0;
   /**
    * The caller's request of its messages (`CALL_REQUEST`): the upgrade request, with the
    * credential headers an `auth` message replaced.
@@ -216,6 +223,9 @@ class Connection implements WsConnection {
   }
 
   join(room: string): void {
+    if (this.isClosed) {
+      return;
+    }
     this.rooms.add(room);
     this._rooms.add(room, this);
   }
@@ -355,22 +365,39 @@ export class WsServer implements WsSessions {
       () => {
         // The mounted path, not the request's: Socket.IO clients add a trailing slash.
         wsCall.setAll({ path: this._path, connectionId: connection.id });
-        // The fields the client's side propagated (W3C baggage), for the whole connection.
-        propagation.fromHeaders(handshake.headers);
+        // The fields the client's side propagated (W3C baggage), for the whole connection, only
+        // from a trusted caller (`isBaggageTrusted`); the trace context is read either way.
+        if (this._provider?.isBaggageTrusted === true) {
+          propagation.fromHeaders(handshake.headers);
+        } else {
+          tracing.extract(handshake.headers);
+        }
         return asl.bind((fn: () => Promise<void>) => fn());
       },
       given === undefined ? {} : { correlationId: given },
     );
     connection.ready = this._connect(connection, within);
+    const maxInFlight = this._provider?.maxMessagesInFlight ?? 32;
     return {
       receive: (message) => {
+        if (connection.inFlight >= maxInFlight) {
+          connection.close(1008, 'too many messages in flight');
+          return;
+        }
+        connection.inFlight += 1;
         void within(async () => {
-          if (await connection.ready) {
-            await this._receive(connection, message);
+          try {
+            if (await connection.ready) {
+              await this._receive(connection, message);
+            }
+          } finally {
+            connection.inFlight -= 1;
           }
         });
       },
       closed: () => {
+        connection.isClosed = true;
+        connection.isReady = false;
         if (this._connections.delete(connection.id)) {
           wsMetrics.closed(server);
         }
@@ -403,13 +430,17 @@ export class WsServer implements WsSessions {
   }
 
   /**
-   * Sends to one connection of this process; `false` when it is not open here. A connection lives
+   * Sends to one connection of this process; `false` when it is not open here, or its connect
+   * handlers have not passed (yet). A connection lives
    * on one pod: to reach a user on any pod, send to a room the user's connections join.
    */
   send(connectionId: string, type: string, data: unknown): boolean {
     const connection = this._connections.get(connectionId);
-    connection?.send(type, data);
-    return connection !== undefined;
+    if (connection?.isReady !== true) {
+      return false;
+    }
+    connection.send(type, data);
+    return true;
   }
 
   /** Sends to every connection: of every pod through the relay, of this process without one. */
@@ -475,12 +506,17 @@ export class WsServer implements WsSessions {
     await this._relay.publish(message);
   }
 
-  /** Sends a message to the connections of this process: all of them, or a room's. */
+  /**
+   * Sends a message to the connections of this process: all of them, or a room's; only those
+   * whose connect handlers passed.
+   */
   private _deliver(message: WsRelayMessage): void {
     const targets =
       message.room === undefined ? this._connections.values() : this._rooms.of(message.room);
     for (const connection of targets) {
-      connection.send(message.type, message.data);
+      if (connection.isReady) {
+        connection.send(message.type, message.data);
+      }
     }
   }
 
@@ -498,6 +534,7 @@ export class WsServer implements WsSessions {
         }
       }
     });
+    connection.isReady = !connection.isClosed && isOpen;
     return isOpen;
   }
 

@@ -1,40 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { provider, type ProviderFactory } from '@leyyo/core';
-import { MemoryHttpProvider, type HttpServerProvider } from '@leyyo/server';
-import {
-  OnMessage,
-  WsController,
-  WsProvider,
-  wsServer,
-  WsSetup,
-  type WsSetupOptions,
-} from '@leyyo/websocket';
-
-/** A provider that only records where it was started. */
-class FakeWsProvider extends WsProvider<undefined> {
-  readonly native = undefined;
-  readonly library = 'fake';
-  started: string | undefined;
-
-  static create(): WsSetup<FakeWsProvider> {
-    const factory: ProviderFactory<FakeWsProvider, WsSetupOptions> = (o, n) =>
-      new FakeWsProvider(n, o);
-    return new WsSetup(undefined, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<WsSetupOptions>) {
-    super('fake', name, options.ws);
-  }
-
-  start(http: HttpServerProvider, fullPath: string): void {
-    http.addUpgrade({ path: fullPath, handle: () => undefined });
-    this.started = fullPath;
-  }
-
-  close(): Promise<void> {
-    return Promise.resolve();
-  }
-}
+import { provider } from '@leyyo/core';
+import { MemoryHttpProvider } from '@leyyo/server';
+import { OnMessage, WsController, wsServer } from '@leyyo/websocket';
+import { FakeWsProvider } from './fake.ts';
 
 @WsController()
 class OrderSocket {
@@ -60,10 +28,10 @@ describe('[2.1] setup', () => {
   });
 
   it('[2.1.1] the path is kebab-case segments; the defaults are set', () => {
-    expect(() => FakeWsProvider.create().ws({ path: 'ws' }).attach()).toThrow(
+    expect(() => FakeWsProvider.create(undefined, true).ws({ path: 'ws' }).attach()).toThrow(
       expect.objectContaining({ code: 'leyyo.websocket.invalid-path' }),
     );
-    const ws = FakeWsProvider.create().ws({ path: '/live/orders' }).attach();
+    const ws = FakeWsProvider.create(undefined, true).ws({ path: '/live/orders' }).attach();
     expect(ws).toMatchObject({
       area: 'ws',
       path: '/live/orders',
@@ -99,7 +67,7 @@ describe('[2.1] setup', () => {
     expect(() => wsServer.mount({ controllers: [OrderSocket] })).toThrow(
       expect.objectContaining({ code: 'leyyo.websocket.no-server' }),
     );
-    FakeWsProvider.create().attach();
+    FakeWsProvider.create(undefined, true).attach();
     expect(() => wsServer.mount({ controllers: [OrderSocket] })).toThrow(
       expect.objectContaining({ code: 'leyyo.websocket.no-http-server' }),
     );
@@ -107,7 +75,7 @@ describe('[2.1] setup', () => {
 
   it('[2.1.4] a server that cannot upgrade is refused; one type has one handler', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
-    FakeWsProvider.create().attach();
+    FakeWsProvider.create(undefined, true).attach();
     expect(() => wsServer.mount({ controllers: [OrderSocket] })).toThrow(
       expect.objectContaining({ code: 'leyyo.http.upgrade-unsupported' }),
     );

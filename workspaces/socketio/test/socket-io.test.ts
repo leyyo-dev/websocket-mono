@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { callEndpointTool, hub } from '@leyyo/core';
+import { callEndpointTool, hub, provider } from '@leyyo/core';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import type { WsAnswer } from '@leyyo/websocket';
 import { wsSuite, type SuiteClient } from '@leyyo/websocket/testing';
@@ -114,5 +114,45 @@ describe('[1.2] call endpoints', () => {
     expect(sent.map((s) => s.data)).not.toContainEqual(
       expect.objectContaining({ method: 'orders.nothing' }),
     );
+  });
+});
+
+describe('[1.3] slow clients', () => {
+  it('[1.3.1] a connection with more than maxBufferedBytes waiting is disconnected, not sent to', () => {
+    // The suite's provider is still in the area; this one is attached for the test alone.
+    provider.$testClear('ws');
+    const server = SocketIoProvider.create().ws({ maxBufferedBytes: 100 }).attach();
+    provider.$testClear('ws');
+    const emitted: string[] = [];
+    let disconnects = 0;
+    const raw = { writableLength: 0 };
+    const socket = {
+      request: { headers: {}, url: '/ws', socket: raw },
+      handshake: { query: {} },
+      emit: (type: string) => {
+        emitted.push(type);
+      },
+      disconnect: () => {
+        disconnects += 1;
+      },
+      onAny: () => undefined,
+      on: () => undefined,
+    };
+    let transport: { send(type: string, data: unknown): void } | undefined;
+    const sessions = {
+      open: (given: { send(type: string, data: unknown): void }) => {
+        transport = given;
+        return { receive: () => undefined, closed: () => undefined };
+      },
+    };
+    (server as unknown as { _accept(socket: unknown, sessions: unknown): void })._accept(
+      socket,
+      sessions,
+    );
+    transport?.send('first', 1);
+    raw.writableLength = 101;
+    transport?.send('second', 2);
+    expect(emitted).toEqual(['first']);
+    expect(disconnects).toBe(1);
   });
 });

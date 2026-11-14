@@ -104,7 +104,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     http.addUpgrade({
       path: fullPath,
       handle: (request, socket, head) => {
-        if (!this.isOriginAllowed(request.headers.origin)) {
+        if (!this.isOriginAllowed(request.headers.origin, request.headers.host)) {
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           return;
         }
@@ -119,15 +119,27 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     this._heartbeat.unref();
   }
 
-  /** Stops the heartbeat and the ws server. */
+  /**
+   * Stops the heartbeat and the ws server; it waits for the close handshakes of the connections
+   * at most `closeTimeoutMs`, then cuts the ones still open.
+   */
   async close(): Promise<void> {
     clearInterval(this._heartbeat);
     this._heartbeat = undefined;
-    await new Promise<void>((resolve) => {
-      this.native.close(() => {
-        resolve();
+    const deadline = setTimeout(() => {
+      for (const client of this.native.clients) {
+        client.terminate();
+      }
+    }, this.closeTimeoutMs);
+    try {
+      await new Promise<void>((resolve) => {
+        this.native.close(() => {
+          resolve();
+        });
       });
-    });
+    } finally {
+      clearTimeout(deadline);
+    }
   }
 
   private _accept(client: WebSocket, request: IncomingMessage, sessions: WsSessions): void {
@@ -135,10 +147,27 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     client.on('pong', () => {
       this._alive.add(client);
     });
-    const send = (frame: Record<string, unknown>): void => {
+    // A frame too large or not valid, or a socket reset: the library closes the connection
+    // (1009, 1002, ...) and reports it here; without a listener it would end the process.
+    client.on('error', (e) => {
+      logger
+        .named('leyyo.websocket.WsLibProvider')
+        .debug('websocket connection failed', { error: e });
       if (client.readyState === WebSocket.OPEN) {
-        client.send(JSON.stringify(frame));
+        client.close(1011);
       }
+    });
+    const send = (frame: Record<string, unknown>): void => {
+      if (client.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      const text = JSON.stringify(frame);
+      // A client that reads slower than it is sent to: closed, never buffered without end.
+      if (client.bufferedAmount + Buffer.byteLength(text) > this.maxBufferedBytes) {
+        client.close(1013, 'too much buffered');
+        return;
+      }
+      client.send(text);
     };
     const session = sessions.open(
       {

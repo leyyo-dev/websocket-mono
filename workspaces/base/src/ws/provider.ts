@@ -59,7 +59,11 @@ export interface WsOptions {
   readonly path?: string;
   /** The largest message; 1 MB by default. A larger one closes the connection (1009). */
   readonly maxPayloadBytes?: number;
-  /** The `Origin` values a browser may connect from; any by default. */
+  /**
+   * The `Origin` values a browser may connect from. Without a list only a browser of the same
+   * origin connects (its `Origin` names the host of the upgrade's `Host` header); a client without
+   * `Origin` (not a browser) connects either way.
+   */
   readonly allowedOrigins?: readonly string[];
   /** Heartbeat; a connection that misses one is closed. 30 000 by default. */
   readonly pingIntervalMs?: number;
@@ -68,6 +72,28 @@ export interface WsOptions {
    * one expires); `['authorization']` by default, names in any case.
    */
   readonly credentialHeaders?: readonly string[];
+  /**
+   * Whether the context fields of the upgrade's W3C `baggage` header are taken into the
+   * connection (`propagation.fromHeaders`); off by default, so a client outside cannot set them.
+   * Turn it on for an internal service whose callers are other services (behind the gateway).
+   * The trace context (`traceparent`) is read either way.
+   */
+  readonly isBaggageTrusted?: boolean;
+  /**
+   * The messages of one connection whose handlers run at the same time; 32 by default. A message
+   * beyond it closes the connection (1008, policy violation).
+   */
+  readonly maxMessagesInFlight?: number;
+  /**
+   * The bytes one connection may have waiting to go out; 4 MB by default. A send beyond it closes
+   * the connection (1013, try again later) instead of buffering without end for a slow client.
+   */
+  readonly maxBufferedBytes?: number;
+  /**
+   * How long a shutdown waits for the connections to finish their close handshake (1001); 5 000
+   * by default. The connections still open after it are cut.
+   */
+  readonly closeTimeoutMs?: number;
 }
 
 /** A message sent to every connection (no `room`) or to a room, on every pod. */
@@ -146,6 +172,14 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly credentialHeaders: readonly string[];
   /** Carries broadcasts and rooms to every pod; `undefined` keeps them on this pod. */
   readonly relay: WsRelay | undefined;
+  /** Whether the upgrade's `baggage` header is read into the connection. */
+  readonly isBaggageTrusted: boolean;
+  /** The messages of one connection whose handlers run at the same time. */
+  readonly maxMessagesInFlight: number;
+  /** The bytes one connection may have waiting to go out. */
+  readonly maxBufferedBytes: number;
+  /** How long a shutdown waits for the close handshakes. */
+  readonly closeTimeoutMs: number;
   private readonly _origins: ReadonlySet<string> | undefined;
 
   /**
@@ -173,13 +207,36 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       h.toLowerCase(),
     );
     this.relay = options.relay;
+    this.isBaggageTrusted = options.isBaggageTrusted ?? false;
+    this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
+    this.maxBufferedBytes = options.maxBufferedBytes ?? 4_194_304;
+    this.closeTimeoutMs = options.closeTimeoutMs ?? 5_000;
     this._origins =
       options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
   }
 
-  /** Whether a browser of `origin` may connect; a client without `Origin` (not a browser) may. */
-  protected isOriginAllowed(origin: string | undefined): boolean {
-    return origin === undefined || this._origins === undefined || this._origins.has(origin);
+  /**
+   * Whether a browser of `origin` may connect: one of `allowedOrigins`, or without a list the
+   * origin of the upgrade itself (`host`, its `Host` header). A client without `Origin` (not a
+   * browser) may.
+   */
+  protected isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
+    if (origin === undefined) {
+      return true;
+    }
+    if (this._origins !== undefined) {
+      return this._origins.has(origin);
+    }
+    if (host === undefined) {
+      return false;
+    }
+    try {
+      // The Host header read with the origin's scheme, so a default port written out matches.
+      const given = new URL(origin);
+      return given.host === new URL(`${given.protocol}//${host}`).host;
+    } catch {
+      return false;
+    }
   }
 
   /**

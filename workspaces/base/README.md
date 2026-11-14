@@ -50,7 +50,16 @@ it expires the client sends the new one in an `auth` message, `{ type: 'auth', d
 authorization: 'Bearer ...' } }`: it replaces that header for the next messages of the connection
 (only the headers of `credentialHeaders` of `.ws(...)`, `['authorization']` by default; anything
 else is `InvalidCredentialsMessageError`, and the old credentials stay). It is verified with the
-next message that needs it. On `@OnConnect` `@Authenticate` refuses the connection (1008).
+next message that needs it. On `@OnConnect` `@Authenticate` refuses the connection (1008); until
+the `@OnConnect` handlers passed, no send, broadcast or room message reaches the connection.
+
+Browsers connect only from the same origin (the upgrade's `Host`) unless `allowedOrigins` of
+`.ws(...)` lists theirs; the upgrade's W3C `baggage` header is read only with
+`isBaggageTrusted: true`; a connection with more than `maxMessagesInFlight` (32) messages running
+at once is closed (1008), and one with more than `maxBufferedBytes` (4 MB) waiting to go out
+(a client that reads slower than it is sent to) is closed (1013) instead of being buffered
+without end. A shutdown closes every connection with 1001 and waits at most `closeTimeoutMs`
+(5 seconds) for the close handshakes; the connections still open after it are cut.
 
 ```ts
 @WsController()
