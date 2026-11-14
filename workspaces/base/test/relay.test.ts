@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineAslRules, provider } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnConnect,
@@ -53,7 +54,7 @@ async function connect(): Promise<{ type: string; data: unknown }[]> {
     },
     { path: '/ws', query: {}, headers: {} },
   );
-  await new Promise((resolve) => setImmediate(resolve));
+  await testTool.flush();
   return sent;
 }
 

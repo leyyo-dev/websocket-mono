@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config, provider } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
 import { MemoryHttpProvider } from '@leyyo/server';
 import { OnMessage, WsController, wsMetrics, wsServer, type WsInbound } from '@leyyo/websocket';
@@ -42,7 +43,7 @@ afterEach(async () => {
 
 describe('[5.1] metrics', () => {
   it('[5.1.1] open connections are a gauge; messages are counted by type and result', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     wsMetrics.attach(service);
     wsMetrics.attach(service);

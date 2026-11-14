@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { callEndpointTool, hub, provider } from '@leyyo/core';
+import { testTool, type SentEvent } from '@leyyo/core/testing';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import type { WsAnswer } from '@leyyo/websocket';
 import { wsSuite, type SuiteClient } from '@leyyo/websocket/testing';
@@ -46,18 +47,11 @@ function connect(url: string, headers: Readonly<Record<string, string>>): Promis
 }
 
 /** What the hub sends up, captured. */
-const sent: { channel: string; data: object }[] = [];
+const sent: SentEvent[] = [];
 
 // Before the suite mounts the server, so its path is reported at once.
 beforeAll(() => {
-  hub.use({
-    send: (channel, data) => {
-      sent.push({ channel, data });
-      return Promise.resolve();
-    },
-    request: () => Promise.reject(new Error('no requests in this test')),
-    consume: () => Promise.resolve(() => Promise.resolve()),
-  });
+  hub.use(testTool.transport(sent));
 });
 
 afterAll(async () => {
