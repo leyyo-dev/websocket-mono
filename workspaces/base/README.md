@@ -42,16 +42,76 @@ when it drains. Providers run the shared tests of `@leyyo/websocket/testing` (`w
 
 ## Authentication
 
-Every call of a connection carries the upgrade request it came in with as `CALL_REQUEST` of
-`@leyyo/core`, so `@Authenticate` of `@leyyo/security` and the caller middleware of
-`@leyyo/caller` work as they do on HTTP. A credential is verified for each message: a token that
-expired or was revoked while the connection is open is refused (401) from that message on. Before
-it expires the client sends the new one in an `auth` message, `{ type: 'auth', data: {
-authorization: 'Bearer ...' } }`: it replaces that header for the next messages of the connection
-(only the headers of `credentialHeaders` of `.ws(...)`, `['authorization']` by default; anything
-else is `InvalidCredentialsMessageError`, and the old credentials stay). It is verified with the
-next message that needs it. On `@OnConnect` `@Authenticate` refuses the connection (1008); until
-the `@OnConnect` handlers passed, no send, broadcast or room message reaches the connection.
+Credentials never travel in the URL (no `?--authorization=` in the query: URLs end up in access
+logs), and a browser cannot set headers on a WebSocket. A client authenticates with its first
+message after the upgrade instead, the reserved `auth` message:
+
+```jsonc
+{ "type": "auth", "id": "1", "data": { "authorization": "Bearer ..." } }   // client → server
+{ "type": "auth", "replyTo": "1", "data": true }                            // it passed
+{ "type": "error", "replyTo": "1", "data": { "name": "...", "message": "..." } } // it did not
+```
+
+The `@OnAuthenticate` handlers of the controllers verify it: the application puts its security
+middleware on one (`@Authenticate()` of `@leyyo/security`, `@CheckIssuer`, ...), which reads the
+message's credentials as `CALL_REQUEST` of `@leyyo/core`. When every handler passes, the
+credentials replace those headers of the connection (only the headers of `credentialHeaders` of
+`.ws(...)`, `['authorization']` by default, as texts; anything else is
+`InvalidCredentialsMessageError`), the connection is authenticated
+(`ctx.get(WS_CONNECTION).isAuthenticated`) and the answer is `true`. The first error is the answer
+otherwise (401 for a bad token), and the connection keeps what it had. The handler runs in the
+connection's context, so the values it sets (the user) reach every later message; it is also the
+place to act once the connection authenticated (join the user's room). Without an
+`@OnAuthenticate` handler the server takes no `auth` message (`MessageNotFoundError`).
+
+```ts
+@WsController()
+export class OrderSocket {
+  @OnAuthenticate()
+  @Authenticate()
+  authenticated(_input: undefined, ctx: HandlerContext): void {
+    const connection = ctx.get(WS_CONNECTION);
+    if (!connection.isAuthenticated) {
+      connection.join(`users.${String(ctx.get(AUTH_CLAIMS)['sub'])}`);
+    }
+  }
+
+  @OnMessage('orders.create')
+  @Authenticate()
+  @HasPermission('orders:create')
+  create(input: CreateOrder): Promise<Order> { ... }
+}
+```
+
+A credential is still verified for each message that asks for it (`@Authenticate` on the
+message): a token revoked while the connection is open is refused (401) from that message on. When
+the verified claims (`AUTH_CLAIMS`) carry `exp`, as a JWT's do, the connection is closed then
+(1008, `credentials expired`). Before it expires the client sends the new token in another `auth`
+message: the `@OnAuthenticate` handlers run again (`isAuthenticated` is `true` then) and the
+connection lives until the new `exp`.
+
+Two settings of `.ws(...)` close the door to connections that never authenticate; both are off by
+default, and the setup wins over the environment (`WsConfig`):
+
+| Option           | Environment           | Default | Meaning                                                                                                                                                                            |
+| ---------------- | --------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isAuthRequired` | `WS_IS_AUTH_REQUIRED` | off     | until the connection authenticated, every message but `auth` and `ping` is answered with `UnauthenticatedConnectionError` (401), and no send, broadcast or room message reaches it |
+| `authTimeoutMs`  | `WS_AUTH_TIMEOUT_MS`  | `0`     | a connection that has not authenticated within it is closed (1008); `0` waits without end                                                                                          |
+
+Either needs an `@OnAuthenticate` handler (`leyyo.websocket.no-authenticate` at mount otherwise).
+`@OnConnect` runs at the upgrade, before any `auth` message, with the upgrade request only: leave
+`@Authenticate` off it and authenticate in `@OnAuthenticate`. A failing `@OnConnect` closes the
+connection (1008); until the `@OnConnect` handlers passed, no send, broadcast or room message
+reaches the connection.
+
+The caller middleware run for each message too:
+`@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
+upgrade request, so the errors of a handler come in it: the tag the language policy of leyyo/core
+accepted (`pt` by default, `pt-BR` with texts of their own once `@leyyo/i18n-locale` is attached;
+an error message carries no locale field). A type no handler takes runs the
+application's `ws` enrichers (`pipeline.use(...)`, or the `pipeline` of `wsServer.mount`) before
+its `MessageNotFoundError`, which then comes in the same language. Leave `@Authenticate` off `@OnDisconnect`: it runs after the client left,
+when its token may have expired.
 
 Browsers connect only from the same origin (the upgrade's `Host`) unless `allowedOrigins` of
 `.ws(...)` lists theirs; the upgrade's W3C `baggage` header is read only with
@@ -63,31 +123,6 @@ then the `@OnDisconnect` handlers of the closed connections) at most `drainTimeo
 in all, closes every connection with 1001 and waits at most `closeTimeoutMs` (5 seconds) for the
 close handshakes; the connections still open after it are cut. A relay that fails to stop is
 logged, and the rest still closes.
-
-```ts
-@WsController()
-export class OrderSocket {
-  @OnConnect()
-  @Authenticate()
-  joined(_input: undefined, ctx: HandlerContext): void { ... }
-
-  @OnMessage('orders.create')
-  @Authenticate()
-  @HasPermission('orders:create')
-  create(input: CreateOrder): Promise<Order> { ... }
-}
-```
-
-A browser cannot set headers on a WebSocket: it sends the token in the query
-(`/ws?--authorization=Bearer%20...`), which the JWT scheme reads only with `SECURITY_JWT_QUERY=true`
-(tokens in URLs end up in access logs). The caller middleware run for each message too:
-`@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
-upgrade request, so the errors of a handler come in it: the tag the language policy of leyyo/core
-accepted (`pt` by default, `pt-BR` with texts of their own once `@leyyo/i18n-locale` is attached;
-an error message carries no locale field). A type no handler takes runs the
-application's `ws` enrichers (`pipeline.use(...)`, or the `pipeline` of `wsServer.mount`) before
-its `MessageNotFoundError`, which then comes in the same language. Leave `@Authenticate` off `@OnDisconnect`: it runs after
-the client left, when its token may have expired.
 
 ## Messages of the server
 

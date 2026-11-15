@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http';
-import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { PublicError } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
+import { WsConfig } from '../config/ws.config.ts';
 
 /** The upgrade request a connection came in with, whatever the library. */
 export interface WsHandshake {
@@ -72,6 +73,19 @@ export interface WsOptions {
    * one expires); `['authorization']` by default, names in any case.
    */
   readonly credentialHeaders?: readonly string[];
+  /**
+   * How long a connection has to authenticate with an `auth` message (verified by the
+   * `@OnAuthenticate` handlers) before it is closed (1008, policy violation); `0` waits without
+   * end. `WS_AUTH_TIMEOUT_MS`, `0` by default; this option wins over it.
+   */
+  readonly authTimeoutMs?: number;
+  /**
+   * Whether a connection must authenticate before anything else: until an `auth` message passed
+   * the `@OnAuthenticate` handlers, every other message but `ping` is answered with
+   * `UnauthenticatedConnectionError` (401) and no send, broadcast or room message reaches it.
+   * `WS_IS_AUTH_REQUIRED`, off by default; this option wins over it.
+   */
+  readonly isAuthRequired?: boolean;
   /**
    * Whether the context fields of the upgrade's W3C `baggage` header are taken into the
    * connection (`propagation.fromHeaders`); off by default, so a client outside cannot set them.
@@ -192,10 +206,12 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   /** How long a shutdown waits for the handlers still running. */
   readonly drainTimeoutMs: number;
   private readonly _origins: ReadonlySet<string> | undefined;
+  private readonly _authTimeoutMs: number | undefined;
+  private readonly _isAuthRequired: boolean | undefined;
 
   /**
    * Takes the technology, the name and the options every WebSocket server shares.
-   * @throws {DeveloperError} `leyyo.websocket.invalid-path`.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-path`, `leyyo.websocket.invalid-auth-timeout`.
    */
   protected constructor(tech: string, name: string | undefined, options: WsOptions = {}) {
     super(tech, name);
@@ -212,6 +228,20 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       );
     }
     this.path = path;
+    const timeout = options.authTimeoutMs;
+    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 0)) {
+      throw new DeveloperError(
+        'leyyo.websocket.invalid-auth-timeout',
+        `The authentication timeout is a whole number of milliseconds, 0 or more, not ${String(timeout)}`,
+        {
+          authTimeoutMs: timeout,
+          hint: 'A connection that has not authenticated within authTimeoutMs is closed; 0 waits without end.',
+          fix: 'Give whole milliseconds: WsLibProvider.create().ws({ authTimeoutMs: 10_000 }).attach().',
+        },
+      );
+    }
+    this._authTimeoutMs = timeout;
+    this._isAuthRequired = options.isAuthRequired;
     this.maxPayloadBytes = options.maxPayloadBytes ?? 1_048_576;
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
     this.credentialHeaders = (options.credentialHeaders ?? ['authorization']).map((h) =>
@@ -225,6 +255,22 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
     this._origins =
       options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
+  }
+
+  /**
+   * How long a connection has to authenticate: the setup's `authTimeoutMs`, else
+   * `WS_AUTH_TIMEOUT_MS`, else `0` (without end).
+   */
+  get authTimeoutMs(): number {
+    return this._authTimeoutMs ?? (config.isLoaded ? config.get(WsConfig).authTimeoutMs : 0);
+  }
+
+  /**
+   * Whether a connection must authenticate before anything else: the setup's `isAuthRequired`,
+   * else `WS_IS_AUTH_REQUIRED`, else off.
+   */
+  get isAuthRequired(): boolean {
+    return this._isAuthRequired ?? (config.isLoaded && config.get(WsConfig).isAuthRequired);
   }
 
   /**

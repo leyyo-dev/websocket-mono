@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type AnyClass,
   asl,
+  AUTH_CLAIMS,
   builtin,
   CALL_REQUEST,
   callEndpointTool,
@@ -37,6 +38,7 @@ import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
 import { InvalidCredentialsMessageError } from './errors/invalid-credentials-message.error.ts';
 import { MessageNotFoundError } from './errors/message-not-found.error.ts';
+import { UnauthenticatedConnectionError } from './errors/unauthenticated-connection.error.ts';
 import { wsMetrics } from './metrics.ts';
 import {
   WsProvider,
@@ -58,6 +60,11 @@ export interface WsConnection {
   readonly handshake: WsHandshake;
   /** The rooms it is in. */
   readonly rooms: ReadonlySet<string>;
+  /**
+   * Whether an `auth` message of it passed the `@OnAuthenticate` handlers; it stays so when a
+   * later `auth` is refused (the credentials taken before stay too).
+   */
+  readonly isAuthenticated: boolean;
   /** Sends a message the client did not ask for. */
   send(type: string, data: unknown): void;
   /** Closes the connection; 1000 (normal) by default. */
@@ -99,6 +106,9 @@ const RESERVED_TYPES: readonly string[] = ['error', 'ping', 'pong', 'auth'];
 
 /** The fields of a relayed message; any other is refused. */
 const RELAY_FIELDS: readonly string[] = ['room', 'type', 'data'];
+
+/** The longest delay of a Node.js timer; a later expiry is waited for in steps of it. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** The longest room name a relayed message may carry. */
 const MAX_ROOM_LENGTH = 256;
@@ -163,6 +173,10 @@ const connectDef = builtin('leyyo.websocket.OnConnect', () =>
   defineEndpoint({ fqn: 'leyyo.websocket.OnConnect', context: 'ws' }),
 );
 
+const authenticateDef = builtin('leyyo.websocket.OnAuthenticate', () =>
+  defineEndpoint({ fqn: 'leyyo.websocket.OnAuthenticate', context: 'ws' }),
+);
+
 const disconnectDef = builtin('leyyo.websocket.OnDisconnect', () =>
   defineEndpoint({ fqn: 'leyyo.websocket.OnDisconnect', context: 'ws' }),
 );
@@ -178,6 +192,20 @@ export const OnMessage = messageDef.factory((type: string) => messageDef.decorat
  * every message of the connection. An error closes the connection (1008).
  */
 export const OnConnect = connectDef.factory(() => connectDef.decorate());
+
+/**
+ * Verifies an `auth` message and runs once it passed, in the connection's context: the
+ * application puts its security middleware on it (`@Authenticate()` of `@leyyo/security`), which
+ * reads the message's credentials as `CALL_REQUEST`. When every handler passes, the credentials
+ * replace those of the connection, the connection is authenticated (`isAuthenticated`) and the
+ * message is answered with `true`; the first error is the answer otherwise, and the connection
+ * keeps what it had. Values a handler sets (the user) reach every later message. It runs again for
+ * each `auth` (a new token before the old one expires); `ctx.get(WS_CONNECTION).isAuthenticated`
+ * tells whether the connection had authenticated before. When the verified claims (`AUTH_CLAIMS`)
+ * carry `exp`, the connection is closed then (1008), unless a later `auth` brought new
+ * credentials. Without such a handler the server takes no `auth` message.
+ */
+export const OnAuthenticate = authenticateDef.factory(() => authenticateDef.decorate());
 
 /** Runs when a connection closed, by either side. */
 export const OnDisconnect = disconnectDef.factory(() => disconnectDef.decorate());
@@ -231,6 +259,12 @@ class Connection implements WsConnection {
   isReady = false;
   /** Whether the socket closed: it never joins a room again. */
   isClosed = false;
+  /** Whether an `auth` message passed the `@OnAuthenticate` handlers. */
+  isAuthenticated = false;
+  /** Closes it when it has not authenticated in time (`authTimeoutMs`). */
+  authTimer: NodeJS.Timeout | undefined;
+  /** Closes it when its credentials expire (`exp` of their claims). */
+  expiryTimer: NodeJS.Timeout | undefined;
   /** Its messages whose handlers run now. */
   inFlight = 0;
   /**
@@ -283,7 +317,12 @@ export class WsServer implements WsSessions {
   /** Marks the path used: the first connection reports it observed (`callEndpointTool`). */
   private _observePath: () => void = noop;
   private _connects: HandlerPlan[] = [];
+  private _authenticates: HandlerPlan[] = [];
   private _disconnects: HandlerPlan[] = [];
+  /** Whether a connection must authenticate before anything else (`isAuthRequired`). */
+  private _isAuthRequired = false;
+  /** How long a connection has to authenticate; `0` without end (`authTimeoutMs`). */
+  private _authTimeoutMs = 0;
   private _connections = new Map<string, Connection>();
   private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
@@ -310,8 +349,8 @@ export class WsServer implements WsSessions {
    * `ws` provider on the upgrades of its path. The lifecycle does it when the application gets
    * ready.
    * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
-   * `leyyo.websocket.duplicate-message`, `leyyo.http.upgrade-unsupported`, and the errors of
-   * `compileHandler`.
+   * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`,
+   * `leyyo.http.upgrade-unsupported`, and the errors of `compileHandler`.
    */
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
@@ -371,9 +410,27 @@ export class WsServer implements WsSessions {
       for (const entry of registry.decoratorsOf(cls, { def: connectDef })) {
         this._connects.push(compileHandler(cls, entry.member ?? '', compile));
       }
+      for (const entry of registry.decoratorsOf(cls, { def: authenticateDef })) {
+        this._authenticates.push(compileHandler(cls, entry.member ?? '', compile));
+      }
       for (const entry of registry.decoratorsOf(cls, { def: disconnectDef })) {
         this._disconnects.push(compileHandler(cls, entry.member ?? '', compile));
       }
+    }
+    this._isAuthRequired = ws.isAuthRequired;
+    this._authTimeoutMs = ws.authTimeoutMs;
+    if ((this._isAuthRequired || this._authTimeoutMs > 0) && this._authenticates.length === 0) {
+      throw setupError(
+        'leyyo.websocket.no-authenticate',
+        `The WebSocket server ${ws.label} requires connections to authenticate, but no @OnAuthenticate handler verifies them`,
+        {
+          provider: ws.label,
+          isAuthRequired: this._isAuthRequired,
+          authTimeoutMs: this._authTimeoutMs,
+          hint: 'A connection authenticates with an auth message, which the @OnAuthenticate handlers verify; without one no connection could ever authenticate.',
+          fix: 'Add a verifying handler to a WebSocket controller:\n@OnAuthenticate() @Authenticate() authenticated(): void {}\nor turn isAuthRequired and authTimeoutMs (WS_IS_AUTH_REQUIRED, WS_AUTH_TIMEOUT_MS) off.',
+        },
+      );
     }
     this._path = `${http.contextPath}${ws.path}`;
     this._report(ws.library);
@@ -420,6 +477,14 @@ export class WsServer implements WsSessions {
       connection.close(1001, 'going away');
     } else {
       connection.ready = this._track(this._connect(connection, within));
+      if (this._authTimeoutMs > 0) {
+        connection.authTimer = setTimeout(() => {
+          if (!connection.isAuthenticated && !connection.isClosed) {
+            connection.close(1008, 'authentication timeout');
+          }
+        }, this._authTimeoutMs);
+        connection.authTimer.unref();
+      }
     }
     const maxInFlight = this._provider?.maxMessagesInFlight ?? 32;
     return {
@@ -451,6 +516,8 @@ export class WsServer implements WsSessions {
       closed: () => {
         connection.isClosed = true;
         connection.isReady = false;
+        clearTimeout(connection.authTimer);
+        clearTimeout(connection.expiryTimer);
         if (this._connections.delete(connection.id)) {
           wsMetrics.closed(server);
         }
@@ -494,13 +561,14 @@ export class WsServer implements WsSessions {
   }
 
   /**
-   * Sends to one connection of this process; `false` when it is not open here, or its connect
-   * handlers have not passed (yet). A connection lives
-   * on one pod: to reach a user on any pod, send to a room the user's connections join.
+   * Sends to one connection of this process; `false` when it is not open here, its connect
+   * handlers have not passed (yet), or it has not authenticated while the server requires it
+   * (`isAuthRequired`). A connection lives on one pod: to reach a user on any pod, send to a room
+   * the user's connections join.
    */
   send(connectionId: string, type: string, data: unknown): boolean {
     const connection = this._connections.get(connectionId);
-    if (connection?.isReady !== true) {
+    if (connection === undefined || !this._canReceive(connection)) {
       return false;
     }
     connection.send(type, data);
@@ -562,7 +630,10 @@ export class WsServer implements WsSessions {
     this._messages = new Map();
     this._observePath = noop;
     this._connects = [];
+    this._authenticates = [];
     this._disconnects = [];
+    this._isAuthRequired = false;
+    this._authTimeoutMs = 0;
     this._connections = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
@@ -708,16 +779,25 @@ export class WsServer implements WsSessions {
 
   /**
    * Sends a message to the connections of this process: all of them, or a room's; only those
-   * whose connect handlers passed.
+   * that may receive it (`_canReceive`).
    */
   private _deliver(message: WsRelayMessage): void {
     const targets =
       message.room === undefined ? this._connections.values() : this._rooms.of(message.room);
     for (const connection of targets) {
-      if (connection.isReady) {
+      if (this._canReceive(connection)) {
         connection.send(message.type, message.data);
       }
     }
+  }
+
+  /**
+   * Whether sends, broadcasts and room messages reach a connection: its connect handlers passed
+   * and, while the server requires it (`isAuthRequired`), it authenticated. Answers to its own
+   * messages reach it either way.
+   */
+  private _canReceive(connection: Connection): boolean {
+    return connection.isReady && (!this._isAuthRequired || connection.isAuthenticated);
   }
 
   /** Runs the connect handlers; the first error closes the connection (1008). */
@@ -751,8 +831,12 @@ export class WsServer implements WsSessions {
     }
     const mounted = this._messages.get(message.type);
     let answer: WsAnswer;
-    if (message.type === 'auth') {
-      answer = this._auth(connection, message.data);
+    if (message.type === 'auth' && this._authenticates.length > 0) {
+      answer = await this._auth(connection, message.data);
+    } else if (this._isAuthRequired && !connection.isAuthenticated) {
+      // Before the connection authenticated: no handler, and no word of which types have one.
+      const result = toErrorResult(new UnauthenticatedConnectionError(), asl.correlationId);
+      answer = result.ok ? { data: result.body } : { error: result.body };
     } else if (mounted === undefined) {
       const result = await this._notFound(connection, message.type);
       answer = result.ok ? { data: result.body } : { error: result.body };
@@ -807,11 +891,14 @@ export class WsServer implements WsSessions {
   }
 
   /**
-   * Takes new credentials for the open connection (`{ authorization: 'Bearer ...' }`): they
-   * replace those headers of its request, so its next messages are verified with them; only the
-   * headers of `credentialHeaders`, as texts. The old ones stay when the message is refused.
+   * Takes new credentials for the open connection (`{ authorization: 'Bearer ...' }`), only the
+   * headers of `credentialHeaders`, as texts: the `@OnAuthenticate` handlers run with them as
+   * `CALL_REQUEST`, in the connection's context. When all pass, they replace those headers of the
+   * connection's request, so its next messages are verified with them, and the connection is
+   * authenticated, and it is closed when they expire (`exp` of the verified claims); the first
+   * error is the answer otherwise, and the connection keeps what it had.
    */
-  private _auth(connection: Connection, data: unknown): WsAnswer {
+  private async _auth(connection: Connection, data: unknown): Promise<WsAnswer> {
     const allowed = this._provider?.credentialHeaders ?? ['authorization'];
     const entries =
       typeof data === 'object' && data !== null && !Array.isArray(data)
@@ -830,14 +917,61 @@ export class WsServer implements WsSessions {
       );
       return result.ok ? { data: result.body } : { error: result.body };
     }
-    connection.request = {
+    const request: CallRequest = {
       ...connection.request,
       headers: {
         ...connection.request.headers,
         ...(Object.fromEntries(entries) as Record<string, string>),
       },
     };
+    const local = localOf(connection, request);
+    let claims: Readonly<Record<string, unknown>> | undefined;
+    for (const plan of this._authenticates) {
+      let context: HandlerContext | undefined;
+      const result = await plan.invoke(undefined, (ctx) => {
+        local(ctx);
+        context = ctx;
+      });
+      if (!result.ok) {
+        this._logFailure(result);
+        return { error: result.body };
+      }
+      // The claims its security middleware verified (`@Authenticate` writes them).
+      claims = context?.find(AUTH_CLAIMS) ?? claims;
+    }
+    if (connection.isClosed) {
+      return { data: false };
+    }
+    connection.request = request;
+    connection.isAuthenticated = true;
+    clearTimeout(connection.authTimer);
+    connection.authTimer = undefined;
+    this._expireAt(connection, expiryOf(claims));
     return { data: true };
+  }
+
+  /**
+   * Closes the connection (1008, `credentials expired`) at `at` (epoch milliseconds), replacing
+   * the time its earlier credentials set; `undefined` (credentials without an expiry) clears it.
+   */
+  private _expireAt(connection: Connection, at: number | undefined): void {
+    clearTimeout(connection.expiryTimer);
+    connection.expiryTimer = undefined;
+    if (at === undefined) {
+      return;
+    }
+    const left = at - Date.now();
+    connection.expiryTimer = setTimeout(
+      () => {
+        if (left > MAX_TIMER_MS) {
+          this._expireAt(connection, at);
+        } else if (!connection.isClosed) {
+          connection.close(1008, 'credentials expired');
+        }
+      },
+      Math.min(Math.max(left, 0), MAX_TIMER_MS),
+    );
+    connection.expiryTimer.unref();
   }
 
   /**
@@ -880,11 +1014,23 @@ export class WsServer implements WsSessions {
  * caller's credentials or headers (`@Authenticate`, the caller enrichers) reads it for every
  * message, so a token that expired or was revoked since the connection opened is refused.
  */
-function localOf(connection: Connection): (ctx: HandlerContext) => void {
+function localOf(
+  connection: Connection,
+  request: CallRequest = connection.request,
+): (ctx: HandlerContext) => void {
   return (ctx) => {
     ctx.setLocal(WS_CONNECTION, connection);
-    ctx.setLocal(CALL_REQUEST, connection.request);
+    ctx.setLocal(CALL_REQUEST, request);
   };
+}
+
+/**
+ * When credentials expire, in epoch milliseconds: the `exp` claim (seconds, as JWTs carry it);
+ * `undefined` without one.
+ */
+function expiryOf(claims: Readonly<Record<string, unknown>> | undefined): number | undefined {
+  const exp = claims?.['exp'];
+  return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : undefined;
 }
 
 /** The WebSocket side of the process. */

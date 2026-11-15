@@ -1,9 +1,10 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
-import { provider } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { config, provider } from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
+  OnAuthenticate,
   OnDisconnect,
   OnMessage,
   WsController,
@@ -281,5 +282,80 @@ describe('[2.3] close waits for the running handlers', () => {
     testMatch.same(socket.closes, [1001]);
     assert.equal(closed.mock.calls.length, 1);
     testMatch.same(steps, ['disconnect done']);
+  });
+});
+
+@WsController()
+class AuthSocket {
+  @OnAuthenticate()
+  authenticated(): void {
+    return undefined;
+  }
+}
+
+describe('[2.4] authentication settings', () => {
+  afterEach(async () => {
+    await wsServer.close();
+    wsServer.$testReset();
+    provider.$testClear('ws');
+    provider.$testClear('http-server');
+    config.$testReset();
+  });
+
+  test('[2.4.1] off by default; the environment sets them; the setup wins over it', () => {
+    assert.throws(
+      () => FakeWsProvider.create('bad').ws({ authTimeoutMs: -1 }).attach(),
+      testMatch.error({ code: 'leyyo.websocket.invalid-auth-timeout' }),
+    );
+    assert.throws(
+      () => FakeWsProvider.create('half').ws({ authTimeoutMs: 1.5 }).attach(),
+      testMatch.error({ code: 'leyyo.websocket.invalid-auth-timeout' }),
+    );
+    const plain = FakeWsProvider.create('plain').attach();
+    testMatch.like(plain, { authTimeoutMs: 0, isAuthRequired: false });
+    config.load({
+      sources: [testTool.source({ WS_AUTH_TIMEOUT_MS: '5000', WS_IS_AUTH_REQUIRED: 'true' })],
+    });
+    testMatch.like(plain, { authTimeoutMs: 5_000, isAuthRequired: true });
+    provider.$testClear('ws');
+    const own = FakeWsProvider.create('own')
+      .ws({ authTimeoutMs: 0, isAuthRequired: false })
+      .attach();
+    testMatch.like(own, { authTimeoutMs: 0, isAuthRequired: false });
+  });
+
+  test('[2.4.2] the required mode or a deadline needs an @OnAuthenticate handler', () => {
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().ws({ isAuthRequired: true }).attach();
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket] }),
+      testMatch.error({ code: 'leyyo.websocket.no-authenticate' }),
+    );
+    wsServer.$testReset();
+    provider.$testClear('ws');
+    FakeWsProvider.create().ws({ authTimeoutMs: 1_000 }).attach();
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket] }),
+      testMatch.error({ code: 'leyyo.websocket.no-authenticate' }),
+    );
+    wsServer.$testReset();
+    assert.ok(wsServer.mount({ controllers: [OrderSocket, AuthSocket] }) !== undefined);
+  });
+
+  test('[2.4.3] without an @OnAuthenticate handler an auth message is not taken', async () => {
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().attach();
+    wsServer.mount({ controllers: [OrderSocket] });
+    const session = wsServer.open(
+      { send: () => undefined, close: () => undefined },
+      { path: '/ws', query: {}, headers: {} },
+    );
+    const answer = await new Promise<WsAnswer>((resolve) => {
+      session.receive({ type: 'auth', data: { authorization: 'Bearer x' }, answer: resolve });
+    });
+    testMatch.like(answer, {
+      error: { name: 'leyyo.websocket.MessageNotFoundError', params: { type: 'auth' } },
+    });
+    session.closed(1000, '');
   });
 });

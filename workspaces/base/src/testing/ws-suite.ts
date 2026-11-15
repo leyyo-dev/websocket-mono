@@ -3,9 +3,11 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import {
   asl,
+  AUTH_CLAIMS,
   CALL_REQUEST,
   callLanguage,
   ConflictError,
+  defineCheck,
   defineEnricher,
   errorTexts,
   languagePolicy,
@@ -23,6 +25,7 @@ import {
 import { httpServer, type HttpServerOptions, type HttpServerProvider } from '@leyyo/server';
 import { wsCall } from '../ws/ws-call.ctx.ts';
 import {
+  OnAuthenticate,
   OnConnect,
   OnDisconnect,
   OnMessage,
@@ -74,7 +77,45 @@ class OrderDto {
   @Field('text') user!: string;
 }
 
+@ErrorDef({ message: 'The token is not valid' })
+class BadTokenError extends UnauthorizedError {}
+
 const USER = token<string>('leyyo.websocket.suite.User');
+
+/** What the last `@OnAuthenticate` run saw: the token, and whether the connection had authenticated. */
+const SIGNED_IN = token<{ readonly token: string; readonly wasAuthenticated: boolean }>(
+  'leyyo.websocket.suite.SignedIn',
+);
+
+/** The connection ids by the `user` of their query, written by `@OnConnect`. */
+const ids = new Map<string, string>();
+
+/**
+ * Verifies the credentials of an `auth` message as a security scheme does: a token of the form
+ * `Bearer good...` passes and writes its claims, any other is refused (401). `Bearer good-ttl-<n>`
+ * expires in `n` seconds (`exp`, as a JWT carries it).
+ */
+const tokenDef = defineCheck({
+  fqn: 'leyyo.websocket.suite.Token',
+  contexts: ['ws'],
+  failure: BadTokenError,
+  callback: (ctx: HandlerContext) => {
+    const header = ctx.find(CALL_REQUEST)?.headers['authorization'] ?? '';
+    if (!header.startsWith('Bearer good')) {
+      return false;
+    }
+    const ttl = /^Bearer good-ttl-(\d+)$/.exec(header)?.[1];
+    ctx.set(
+      AUTH_CLAIMS,
+      ttl === undefined ? { sub: 'suite' } : { sub: 'suite', exp: Date.now() / 1000 + Number(ttl) },
+    );
+    return true;
+  },
+});
+const SuiteToken = tokenDef.factory(() => tokenDef.decorate());
+
+/** The connection's deadline in `wsAuthSuite`. */
+const AUTH_TIMEOUT_MS = 500;
 
 /**
  * Sets the language of a message from its upgrade request, as a language middleware does: the tag
@@ -104,7 +145,17 @@ class SuiteSocket {
       throw new NoUserError();
     }
     asl.set(USER, user);
+    ids.set(user, connection.id);
     connection.join(`users.${user}`);
+  }
+
+  @OnAuthenticate()
+  @SuiteToken()
+  authenticated(_input: undefined, ctx: HandlerContext): void {
+    asl.set(SIGNED_IN, {
+      token: ctx.get(CALL_REQUEST).headers['authorization'] ?? '',
+      wasAuthenticated: ctx.get(WS_CONNECTION).isAuthenticated,
+    });
   }
 
   @OnDisconnect()
@@ -132,6 +183,8 @@ class SuiteSocket {
       connectionId: ctx.get(WS_CONNECTION).id,
       call: { path: wsCall.path, connectionId: wsCall.connectionId, event: wsCall.event },
       isConnectionInAsl: asl.find(WS_CONNECTION) !== undefined,
+      isAuthenticated: ctx.get(WS_CONNECTION).isAuthenticated,
+      signedIn: asl.find(SIGNED_IN) ?? null,
       request: {
         user: ctx.get(CALL_REQUEST).query['user'],
         header: ctx.get(CALL_REQUEST).headers['x-suite'],
@@ -261,23 +314,53 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 12)} an auth message replaces the credentials of the open connection`, async () => {
+    test(`${id(1, 12)} an auth message is verified by @OnAuthenticate; its credentials replace the connection's`, async () => {
       const client = await open('ada', { authorization: 'Bearer old' });
-      const read = async (): Promise<unknown> =>
-        (
-          (await client.request('trace.read', {})) as {
-            data: { request: { authorization?: string } };
-          }
-        ).data.request.authorization;
-      assert.equal(await read(), 'Bearer old');
-      testMatch.same(await client.request('auth', { Authorization: 'Bearer new' }), { data: true });
-      assert.equal(await read(), 'Bearer new');
+      const read = async (): Promise<Record<string, unknown>> => {
+        const answer = (await client.request('trace.read', {})) as {
+          data: {
+            request: { authorization?: string };
+            isAuthenticated: boolean;
+            signedIn: unknown;
+          };
+        };
+        return {
+          authorization: answer.data.request.authorization,
+          isAuthenticated: answer.data.isAuthenticated,
+          signedIn: answer.data.signedIn,
+        };
+      };
+      testMatch.same(await read(), {
+        authorization: 'Bearer old',
+        isAuthenticated: false,
+        signedIn: null,
+      });
+      testMatch.same(await client.request('auth', { Authorization: 'Bearer good-1' }), {
+        data: true,
+      });
+      testMatch.same(await read(), {
+        authorization: 'Bearer good-1',
+        isAuthenticated: true,
+        signedIn: { token: 'Bearer good-1', wasAuthenticated: false },
+      });
+      // A token the handler refuses is answered with its error; the connection keeps what it had.
+      testMatch.like(await client.request('auth', { authorization: 'Bearer bad' }), {
+        error: { name: 'BadTokenError', params: { $status: 401 } },
+      });
       for (const wrong of [{ cookie: 'x' }, { authorization: 7 }, {}, 'Bearer x']) {
         testMatch.like(await client.request('auth', wrong), {
           error: { name: 'leyyo.websocket.InvalidCredentialsMessageError' },
         });
       }
-      assert.equal(await read(), 'Bearer new');
+      testMatch.like(await read(), { authorization: 'Bearer good-1', isAuthenticated: true });
+      // A new token before the old one expires: the handler runs again.
+      testMatch.same(await client.request('auth', { authorization: 'Bearer good-2' }), {
+        data: true,
+      });
+      testMatch.like(await read(), {
+        authorization: 'Bearer good-2',
+        signedIn: { token: 'Bearer good-2', wasAuthenticated: true },
+      });
       client.close();
     });
 
@@ -373,6 +456,125 @@ export function wsSuite(
       const closing = client.closed;
       await wsServer.close();
       assert.equal(await closing, client.hasCloseCodes ? 1001 : undefined);
+    });
+  });
+}
+
+/**
+ * The authentication by the first message every WebSocket server provider must have, with the
+ * required mode on and a deadline (`isAuthRequired`, `authTimeoutMs`), run against a real port
+ * with the provider's own client; a test file of its own, since one process holds one server.
+ */
+export function wsAuthSuite(
+  file: number,
+  attach: (ws: WsOptions) => WsProvider,
+  attachHttp: (http: HttpServerOptions) => HttpServerProvider,
+  connect: SuiteConnect,
+): void {
+  const id = (suite: number, test?: number): string =>
+    `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
+  let url = '';
+  const open = (user: string) => connect(`${url}?user=${user}`, {});
+  const unauthenticated = { error: { name: 'leyyo.websocket.UnauthenticatedConnectionError' } };
+
+  beforeAll(async () => {
+    const http = attachHttp({ port: 0, host: '127.0.0.1', contextPath: 'suite' });
+    attach({ path: '/ws', isAuthRequired: true, authTimeoutMs: AUTH_TIMEOUT_MS });
+    httpServer.mount({ controllers: [] });
+    wsServer.mount({ controllers: [SuiteSocket] });
+    const address = await http.listen();
+    url = `ws://127.0.0.1:${String(address.port)}/suite/ws`;
+  });
+
+  afterAll(async () => {
+    await wsServer.close();
+    wsServer.$testReset();
+    await httpServer.close();
+    httpServer.$testReset();
+    provider.$testClear('ws');
+    provider.$testClear('http-server');
+  });
+
+  describe(`${id(1)} authentication by the first message`, () => {
+    test(`${id(1, 1)} before it authenticated a connection is refused every message but auth and ping`, async () => {
+      const client = await open('ada');
+      testMatch.like(await client.request('orders.one', { orderId: 7 }), unauthenticated);
+      // No word of which types have a handler.
+      testMatch.like(await client.request('orders.nothing', {}), unauthenticated);
+      const error = client.next('error');
+      client.emit('orders.one', { orderId: 7 });
+      testMatch.like(await error, { name: 'leyyo.websocket.UnauthenticatedConnectionError' });
+      testMatch.same(await client.request('ping', { at: 1 }), { data: { at: 1 } });
+      testMatch.like(await client.request('auth', { authorization: 'Bearer bad' }), {
+        error: { name: 'BadTokenError' },
+      });
+      testMatch.like(await client.request('orders.one', { orderId: 7 }), unauthenticated);
+      testMatch.same(await client.request('auth', { authorization: 'Bearer good' }), {
+        data: true,
+      });
+      testMatch.same(await client.request('orders.one', { orderId: 7 }), {
+        data: { id: 7, user: 'ada' },
+      });
+      client.close();
+    });
+
+    test(`${id(1, 2)} no send, broadcast or room message reaches a connection before it authenticated`, async () => {
+      const client = await open('bob');
+      const all = client.next('all');
+      const news = client.next('news');
+      const direct = client.next('direct');
+      await vi.waitFor(() => {
+        assert.ok(ids.has('bob'));
+      });
+      const connectionId = ids.get('bob') ?? '';
+      // The connect handler passed: only the missing authentication holds the messages back.
+      testMatch.same(await client.request('ping', null), { data: null });
+      assert.equal(wsServer.send(connectionId, 'direct', 1), false);
+      await wsServer.broadcast('all', { n: 1 });
+      await wsServer.toRoom('users.bob', 'news', { n: 1 });
+      testMatch.same(await client.request('auth', { authorization: 'Bearer good' }), {
+        data: true,
+      });
+      assert.equal(wsServer.send(connectionId, 'direct', 2), true);
+      await wsServer.broadcast('all', { n: 2 });
+      await wsServer.toRoom('users.bob', 'news', { n: 2 });
+      // Frames keep their order: a message sent before would have come first.
+      testMatch.same(await Promise.all([direct, all, news]), [2, { n: 2 }, { n: 2 }]);
+      client.close();
+    });
+
+    test(`${id(1, 3)} the deadline closes a connection that has not authenticated (1008); one that did stays`, async () => {
+      const late = await open('cem');
+      const early = await open('dia');
+      testMatch.same(await early.request('auth', { authorization: 'Bearer good' }), {
+        data: true,
+      });
+      // A refused token does not stop the deadline.
+      testMatch.like(await late.request('auth', { authorization: 'Bearer bad' }), {
+        error: { name: 'BadTokenError' },
+      });
+      assert.equal(await late.closed, late.hasCloseCodes ? 1008 : undefined);
+      await new Promise((resolve) => setTimeout(resolve, AUTH_TIMEOUT_MS));
+      testMatch.same(await early.request('ping', { at: 1 }), { data: { at: 1 } });
+      early.close();
+    });
+
+    test(`${id(1, 4)} a connection is closed when its credentials expire (1008), unless it sent new ones`, async () => {
+      const expiring = await open('eda');
+      const renewed = await open('fan');
+      for (const client of [expiring, renewed]) {
+        testMatch.same(await client.request('auth', { authorization: 'Bearer good-ttl-1' }), {
+          data: true,
+        });
+      }
+      // New credentials without an expiry, before the first ones expire.
+      testMatch.same(await renewed.request('auth', { authorization: 'Bearer good' }), {
+        data: true,
+      });
+      assert.equal(await expiring.closed, expiring.hasCloseCodes ? 1008 : undefined);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      testMatch.same(await renewed.request('ping', { at: 1 }), { data: { at: 1 } });
+      renewed.close();
     });
   });
 }

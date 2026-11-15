@@ -42,20 +42,24 @@ The `ws` library's method is `.wsLib(...)`, because `.ws(...)` is the area's met
 
 Leyyo options (`.ws(...)`), the same type for every provider:
 
-| Option                | Default     | Meaning                                                                                                                                                                 |
-| --------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`                | `/ws`       | below the HTTP server's context path: `/orders-api/ws`                                                                                                                  |
-| `maxPayloadBytes`     | 1 MB        | a larger message closes the connection (1009)                                                                                                                           |
-| `allowedOrigins`      | same origin | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way) |
-| `pingIntervalMs`      | 30 000      | heartbeat; a connection that misses one is closed                                                                                                                       |
-| `isBaggageTrusted`    | off         | whether the upgrade's W3C `baggage` header sets context fields of the connection; the trace context is read either way                                                  |
-| `maxMessagesInFlight` | 32          | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                            |
-| `maxBufferedBytes`    | 4 MB        | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                   |
-| `closeTimeoutMs`      | 5 000       | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                  |
-| `drainTimeoutMs`      | 10 000      | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind         |
+| Option                | Default         | Meaning                                                                                                                                                                 |
+| --------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`                | `/ws`           | below the HTTP server's context path: `/orders-api/ws`                                                                                                                  |
+| `maxPayloadBytes`     | 1 MB            | a larger message closes the connection (1009)                                                                                                                           |
+| `allowedOrigins`      | same origin     | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way) |
+| `pingIntervalMs`      | 30 000          | heartbeat; a connection that misses one is closed                                                                                                                       |
+| `isBaggageTrusted`    | off             | whether the upgrade's W3C `baggage` header sets context fields of the connection; the trace context is read either way                                                  |
+| `maxMessagesInFlight` | 32              | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                            |
+| `maxBufferedBytes`    | 4 MB            | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                   |
+| `closeTimeoutMs`      | 5 000           | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                  |
+| `credentialHeaders`   | `authorization` | the headers an `auth` message may set                                                                                                                                   |
+| `isAuthRequired`      | off             | until the connection authenticated, every message but `auth` and `ping` is refused (401) and nothing is sent to it; `WS_IS_AUTH_REQUIRED`                               |
+| `authTimeoutMs`       | 0 (none)        | a connection that has not authenticated within it is closed (1008); `WS_AUTH_TIMEOUT_MS`                                                                                |
+| `drainTimeoutMs`      | 10 000          | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind         |
 
 A connection takes sends, broadcasts and room messages only once its `@OnConnect` handlers
-passed; `join` of a connection that closed is ignored.
+passed and, with `isAuthRequired`, once it authenticated; `join` of a connection that closed is
+ignored.
 
 Options of the library that Leyyo owns are overridden, with a warning at start: `ws`'s
 `server`, `port`, `noServer`, `path`, `maxPayload`; Socket.IO's `path`, `transports` (websocket
@@ -117,6 +121,49 @@ export class OrderSocket {
   `handshake` (headers and query of the upgrade, ip), `send(type, data)`,
   `close(code?, reason?)`, `join(room)`, `leave(room)`. Handlers read it with
   `ctx.get(WS_CONNECTION)`, from their last parameter.
+
+## Authentication
+
+Decided on 2026-11-15: credentials never travel in a URL (leyyo/caller-mono no longer reads
+`Authorization`, `Proxy-Authorization` or `Cookie` from the query stand-in `?--<header>=`, and
+`SECURITY_JWT_QUERY` is gone from `@leyyo/security-jwt`). A browser cannot set headers on a
+WebSocket, so a client authenticates with its first message after the upgrade, the reserved
+`auth` message (`{ type: 'auth', data: { authorization: 'Bearer ...' } }`); not with cookies and
+not with one-time tickets in the URL.
+
+- `@OnAuthenticate()` (an endpoint of the `ws` context, like `@OnConnect`) verifies it. The
+  base package does not depend on `@leyyo/security`: the application puts its security middleware
+  on the handler (`@Authenticate()`), which reads the message's credentials as `CALL_REQUEST`.
+  Only the headers of `credentialHeaders` are taken, as texts (`InvalidCredentialsMessageError`
+  otherwise).
+- When every handler passes, the credentials replace those of the connection's request, the
+  connection is authenticated (`WsConnection.isAuthenticated`, the deadline stops) and the answer
+  is `true`; the first error is the answer otherwise, and the connection keeps its credentials and
+  its state. The handlers run in the connection's context (values they set reach every later
+  message) and again for every `auth` (a new token before the old one expires); they are the hook
+  once a connection authenticated, `isAuthenticated` telling a first time from a refresh.
+- Without an `@OnAuthenticate` handler the server takes no `auth` message (`MessageNotFoundError`
+  of the type `auth`): nothing could verify it.
+- `isAuthRequired` (`WS_IS_AUTH_REQUIRED`) and `authTimeoutMs` (`WS_AUTH_TIMEOUT_MS`), section
+  `WsConfig`; the setup's `.ws(...)` wins over the environment, so `0` and `false` there turn off
+  what the environment turned on. Both are off by default: not every service authenticates its
+  sockets. Either needs an `@OnAuthenticate` handler (`leyyo.websocket.no-authenticate` at mount).
+- What a connection that has not authenticated gets with `isAuthRequired`: only the answers to its
+  own messages (`auth`, `ping`, and `UnauthenticatedConnectionError` (401) for every other type,
+  with or without a handler, so it learns nothing of the types). No `send` (it returns `false`),
+  broadcast or room message reaches it; it may be put into rooms, which reach it once it
+  authenticated. Without `isAuthRequired` a connection is served as soon as its `@OnConnect`
+  handlers passed, and each message's own `@Authenticate` decides.
+- `@OnConnect` still runs at the upgrade, before any `auth`, with the upgrade request only; it
+  does not authenticate (leave `@Authenticate` off it).
+- The deadline closes with 1008 (policy violation), reason `authentication timeout`; a refused
+  `auth` does not stop it.
+- Each message's `@Authenticate` still verifies the current credentials, so a token revoked while
+  the connection is open is refused from that message on. When the claims the `@OnAuthenticate`
+  handlers verified (`AUTH_CLAIMS`) carry `exp` (2026-11-15), the connection is closed at that
+  time (1008, `credentials expired`), so broadcasts and room messages stop with the token; an
+  `auth` with new credentials before it moves the time (or clears it, for credentials without an
+  expiry). A refused `auth` leaves it as it was. Always on: there is no setting.
 
 ## Sending
 
