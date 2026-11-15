@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineAslRules, provider } from '@leyyo/core';
+import { defineAslRules, DeveloperError, provider } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
@@ -106,6 +106,57 @@ describe('[4.1] relay', () => {
     expect(relay.deliver).toBe(deliver);
     await wsServer.close();
     expect(relay.isStopped).toBe(true);
+  });
+
+  it('[4.1.4] a relayed message of another shape is dropped, never sent to the connections', async () => {
+    const relay = new RecordingRelay();
+    await mount(relay);
+    const sent = await connect();
+    const deep: Record<string, unknown> = {};
+    let level = deep;
+    for (let index = 0; index < 100; index += 1) {
+      const next: Record<string, unknown> = {};
+      level['n'] = next;
+      level = next;
+    }
+    const wrong: unknown[] = [
+      null,
+      'all',
+      ['all'],
+      {},
+      { type: 5, data: 1 },
+      { type: '', data: 1 },
+      { type: 'Not A Type', data: 1 },
+      { type: 'error', data: { name: 'InternalError' } },
+      { type: 'pong', data: null },
+      { type: 'all', data: 1, extra: true },
+      { type: 'all', data: 1, room: 7 },
+      { type: 'all', data: () => 1 },
+      { type: 'all', data: new Date() },
+      { type: 'all', data: Number.NaN },
+      { type: 'all', data: deep },
+      { type: 'all', data: 'x'.repeat(1_048_577) },
+    ];
+    for (const message of wrong) {
+      expect(() => relay.deliver?.(message as WsRelayMessage)).not.toThrow();
+    }
+    expect(sent).toEqual([]);
+    relay.deliver?.({ type: 'all', data: { n: 1 } });
+    relay.deliver?.({ type: 'orders.changed' } as WsRelayMessage);
+    expect(sent).toEqual([
+      { type: 'all', data: { n: 1 } },
+      { type: 'orders.changed', data: undefined },
+    ]);
+  });
+
+  it('[4.1.5] a type the pods would refuse from the relay is refused when it is sent', async () => {
+    const relay = new RecordingRelay();
+    await mount(relay);
+    await expect(wsServer.broadcast('error', { n: 1 })).rejects.toBeInstanceOf(DeveloperError);
+    await expect(wsServer.toRoom('users.bob', 'Orders Changed', 1)).rejects.toMatchObject({
+      code: 'leyyo.websocket.invalid-type',
+    });
+    expect(relay.published).toEqual([]);
   });
 });
 

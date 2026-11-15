@@ -42,5 +42,9 @@ await wsServer.toRoom('users.42', 'orders.order-shipped', { orderId }); // on wh
   `<service>.ws-message-sent`, and sends what arrives there to its own connections.
 - `pubsubRelay({ pubsub: 'events', channel: 'orders.ws-message-sent' })` picks another connection (by its name, a DI token or itself)
   or channel; the `main` connection and the service's channel otherwise.
+- A pod sends on only messages of the server's shape (`type` in dotted kebab-case and not
+  reserved, plain JSON `data`, a text `room`, within `maxPayloadBytes`); anything else on the
+  channel is dropped and logged. The messages are not signed: whoever may publish on the channel
+  reaches the browsers within that shape, so keep the channel's credentials to the service.
 - Delivery is at most once, like the sockets; `wsServer.send(connectionId, ...)` stays on the pod
   of the connection, so reach a user through a room their connections join.

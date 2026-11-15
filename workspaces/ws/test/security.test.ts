@@ -125,6 +125,29 @@ function ask(socket: WebSocket, type: string): Promise<unknown> {
   });
 }
 
+/**
+ * Sends an upgrade by hand and resets the connection (TCP RST) as soon as the server answers, as
+ * a client that goes away does; resolves once the socket closed.
+ */
+function resetUpgrade(port: number, path: string, headers: string): Promise<void> {
+  const socket = connect(port, '127.0.0.1');
+  socket.on('error', () => undefined);
+  socket.once('data', () => {
+    socket.resetAndDestroy();
+  });
+  const closed = new Promise<void>((resolve) => {
+    socket.once('close', () => {
+      resolve();
+    });
+  });
+  socket.write(
+    `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${String(port)}\r\nConnection: Upgrade\r\n` +
+      'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
+      `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n${headers}\r\n`,
+  );
+  return closed;
+}
+
 describe('[3.1] connection guards', () => {
   let url = '';
   let port = 0;
@@ -197,6 +220,17 @@ describe('[3.1] connection guards', () => {
     const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
     expect(await ask(client.socket, 'tenant.read')).toBeNull();
     client.socket.close();
+  });
+
+  it('[3.1.7] a refused origin that resets the connection never ends the process', async () => {
+    for (let index = 0; index < 5; index += 1) {
+      await resetUpgrade(port, '/ws', 'Origin: https://evil.test\r\n');
+    }
+    // Time for the server to see the resets.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const next = await open(url);
+    expect(await ask(next.socket, 'tenant.read')).toBeNull();
+    next.socket.close();
   });
 });
 

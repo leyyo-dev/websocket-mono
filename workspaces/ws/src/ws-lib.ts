@@ -104,6 +104,11 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     http.addUpgrade({
       path: fullPath,
       handle: (request, socket, head) => {
+        // A client that resets the connection while it is refused: without a listener its
+        // ECONNRESET would end the process. ws adds listeners of its own in `handleUpgrade`.
+        socket.on('error', () => {
+          socket.destroy();
+        });
         if (!this.isOriginAllowed(request.headers.origin, request.headers.host)) {
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           return;

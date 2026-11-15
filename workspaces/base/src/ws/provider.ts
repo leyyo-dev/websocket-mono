@@ -94,6 +94,12 @@ export interface WsOptions {
    * by default. The connections still open after it are cut.
    */
   readonly closeTimeoutMs?: number;
+  /**
+   * How long a shutdown waits for the handlers still running (messages, `@OnConnect`,
+   * `@OnDisconnect`) before it closes the provider; 10 000 by default. A handler still running
+   * after it is logged and left behind.
+   */
+  readonly drainTimeoutMs?: number;
 }
 
 /** A message sent to every connection (no `room`) or to a room, on every pod. */
@@ -109,7 +115,10 @@ export interface WsRelayMessage {
  * stops it when it closes.
  */
 export interface WsRelay {
-  /** Starts taking the messages of every pod; `deliver` sends one to this pod's connections. */
+  /**
+   * Starts taking the messages of every pod; `deliver` sends one to this pod's connections. It
+   * checks the message first: one of another shape is dropped and logged, never sent.
+   */
   start(deliver: (message: WsRelayMessage) => void): Promise<void>;
   /** Sends a message to every pod, this one included. */
   publish(message: WsRelayMessage): Promise<void>;
@@ -180,6 +189,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly maxBufferedBytes: number;
   /** How long a shutdown waits for the close handshakes. */
   readonly closeTimeoutMs: number;
+  /** How long a shutdown waits for the handlers still running. */
+  readonly drainTimeoutMs: number;
   private readonly _origins: ReadonlySet<string> | undefined;
 
   /**
@@ -211,6 +222,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 4_194_304;
     this.closeTimeoutMs = options.closeTimeoutMs ?? 5_000;
+    this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
     this._origins =
       options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
   }

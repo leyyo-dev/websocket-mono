@@ -58,8 +58,11 @@ Browsers connect only from the same origin (the upgrade's `Host`) unless `allowe
 `isBaggageTrusted: true`; a connection with more than `maxMessagesInFlight` (32) messages running
 at once is closed (1008), and one with more than `maxBufferedBytes` (4 MB) waiting to go out
 (a client that reads slower than it is sent to) is closed (1013) instead of being buffered
-without end. A shutdown closes every connection with 1001 and waits at most `closeTimeoutMs`
-(5 seconds) for the close handshakes; the connections still open after it are cut.
+without end. A shutdown stops taking messages, waits for the handlers still running (messages,
+then the `@OnDisconnect` handlers of the closed connections) at most `drainTimeoutMs` (10 seconds)
+in all, closes every connection with 1001 and waits at most `closeTimeoutMs` (5 seconds) for the
+close handshakes; the connections still open after it are cut. A relay that fails to stop is
+logged, and the rest still closes.
 
 ```ts
 @WsController()

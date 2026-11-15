@@ -22,7 +22,7 @@ package and its providers. Decided on 2026-11-06.
 The `ws` area `requires: ['http-server']`: WebSocket connections come in on the HTTP server's
 port, through the HTTP upgrade.
 
-- `HttpServerProvider` of `@leyyo/server` gets `supportsUpgrade` and
+- `HttpServerProvider` of `@leyyo/server` gets `canUpgrade` and
   `addUpgrade({ path, handle })`. The node, express and fastify providers listen to the `upgrade`
   event of their `http.Server` and pass it to the handler of the path; an upgrade of another path
   is answered with 404 and closed. Function platforms (AWS, Azure, GCP) and the memory provider
@@ -52,6 +52,7 @@ Leyyo options (`.ws(...)`), the same type for every provider:
 | `maxMessagesInFlight` | 32          | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                            |
 | `maxBufferedBytes`    | 4 MB        | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                   |
 | `closeTimeoutMs`      | 5 000       | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                  |
+| `drainTimeoutMs`      | 10 000      | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind         |
 
 A connection takes sends, broadcasts and room messages only once its `@OnConnect` handlers
 passed; `join` of a connection that closed is ignored.
@@ -132,11 +133,25 @@ it); `close` stops it. `pubSubRelay()` of `@leyyo/websocket-pubsub` is the relay
 `@leyyo/pubsub`: one channel per service, `<service>.ws-message-sent`, at most once, like the
 sockets. A broker is not used: a message for sockets that are gone is not worth keeping.
 
+What arrives from the relay goes to browsers, so the server takes only a message of its own shape
+(2026-11-15): an object with only `type` (dotted kebab-case, not `error`, `ping`, `pong` or
+`auth`), `data` (plain JSON: null, booleans, finite numbers, text, lists, plain objects, at most
+64 levels) and `room` (text), at most `maxPayloadBytes` as JSON. Anything else (`null`, another
+publisher's message on the channel) is dropped and logged (`relay message dropped`, with the
+reason), never sent and never thrown. With a relay, `broadcast` and `toRoom` refuse a type the
+pods would drop (`leyyo.websocket.invalid-type`). The relay's messages are not signed: whoever
+may publish on the channel reaches the browsers within this shape; keep the channel's
+credentials to the service (signing is not done yet).
+
 ## Lifecycle
 
 `WsServerHost` mounts the handlers and registers the upgrade on `@OnReady`; on `@OnDrain` it
-stops taking connections and closes the open ones with 1001 (going away), waiting at most
-`closeTimeoutMs` for their close handshakes before it cuts the rest.
+stops the relay (a failure is logged, the rest still closes), stops taking messages, waits for the
+message handlers still running, closes the open connections with 1001 (going away), waits for
+their `@OnDisconnect` handlers and stops the provider, which waits at most `closeTimeoutMs` for
+the close handshakes before it cuts the rest. The handler waits share one bound,
+`drainTimeoutMs` (10 s); so a handler never runs after the drain against resources that later
+`@OnDrain` / `@OnShutdown` hooks closed, unless it outlives the bound.
 
 ## Call endpoints
 

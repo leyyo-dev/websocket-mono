@@ -5,11 +5,9 @@ import './guard.ts';
 
 // The WebSocket server: the ws area, its providers' base, the handlers, connections and rooms.
 export { wsCall, type WsCallFields } from './ws/ws-call.ctx.ts';
-export {
-  InvalidCredentialsMessageError,
-  InvalidMessageError,
-  MessageNotFoundError,
-} from './ws/errors.ts';
+export { InvalidCredentialsMessageError } from './ws/errors/invalid-credentials-message.error.ts';
+export { InvalidMessageError } from './ws/errors/invalid-message.error.ts';
+export { MessageNotFoundError } from './ws/errors/message-not-found.error.ts';
 export {
   wsMetrics,
   type MetricFactory,

@@ -35,7 +35,8 @@ import {
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
-import { InvalidCredentialsMessageError, MessageNotFoundError } from './errors.ts';
+import { InvalidCredentialsMessageError } from './errors/invalid-credentials-message.error.ts';
+import { MessageNotFoundError } from './errors/message-not-found.error.ts';
 import { wsMetrics } from './metrics.ts';
 import {
   WsProvider,
@@ -95,6 +96,39 @@ const TYPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$/;
  * `auth` (new credentials for the open connection).
  */
 const RESERVED_TYPES: readonly string[] = ['error', 'ping', 'pong', 'auth'];
+
+/** The fields of a relayed message; any other is refused. */
+const RELAY_FIELDS: readonly string[] = ['room', 'type', 'data'];
+
+/** The longest room name a relayed message may carry. */
+const MAX_ROOM_LENGTH = 256;
+
+/** How deep the data of a relayed message may nest. */
+const MAX_RELAY_DEPTH = 64;
+
+/** Whether `value` is plain JSON (null, booleans, finite numbers, text, lists, plain objects). */
+function isJson(value: unknown, depth = 0): boolean {
+  if (depth > MAX_RELAY_DEPTH) {
+    return false;
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  if (Array.isArray(value)) {
+    return value.every((v) => isJson(v, depth + 1));
+  }
+  if (typeof value !== 'object') {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return (
+    (proto === Object.prototype || proto === null) &&
+    Object.values(value).every((v) => isJson(v, depth + 1))
+  );
+}
 
 const controllerDef = builtin('leyyo.websocket.WsController', () =>
   defineHost({
@@ -256,6 +290,10 @@ export class WsServer implements WsSessions {
   private _relay: WsRelay | undefined;
   /** The application's middleware, which a message without a handler runs too. */
   private _pipeline: PipelineSettings = pipeline;
+  /** The handlers running now (connect, message, disconnect); `close` waits for them. */
+  private _running = new Set<Promise<unknown>>();
+  /** Whether `close` runs: messages are dropped and new connections closed. */
+  private _isClosing = false;
 
   /** The message types mounted so far. */
   get types(): readonly string[] {
@@ -376,23 +414,38 @@ export class WsServer implements WsSessions {
       },
       given === undefined ? {} : { correlationId: given },
     );
-    connection.ready = this._connect(connection, within);
+    if (this._isClosing) {
+      // The server is going away: no handler of a connection that came in too late.
+      connection.ready = Promise.resolve(false);
+      connection.close(1001, 'going away');
+    } else {
+      connection.ready = this._track(this._connect(connection, within));
+    }
     const maxInFlight = this._provider?.maxMessagesInFlight ?? 32;
     return {
       receive: (message) => {
+        if (this._isClosing) {
+          // The connection is about to be closed (1001); no handler starts any more.
+          return;
+        }
         if (connection.inFlight >= maxInFlight) {
           connection.close(1008, 'too many messages in flight');
           return;
         }
         connection.inFlight += 1;
-        void within(async () => {
-          try {
-            if (await connection.ready) {
-              await this._receive(connection, message);
+        void this._track(
+          within(async () => {
+            try {
+              if (await connection.ready) {
+                await this._receive(connection, message);
+              }
+            } finally {
+              connection.inFlight -= 1;
             }
-          } finally {
-            connection.inFlight -= 1;
-          }
+          }),
+        ).catch((e: unknown) => {
+          // Never an unhandled rejection: it would end the process.
+          logger.named('leyyo.websocket.WsServer').error('websocket message failed', { error: e });
         });
       },
       closed: () => {
@@ -404,11 +457,18 @@ export class WsServer implements WsSessions {
         for (const room of connection.rooms) {
           this._rooms.remove(room, connection);
         }
-        void within(async () => {
-          await connection.ready;
-          for (const plan of this._disconnects) {
-            this._logFailure(await plan.invoke(undefined, localOf(connection)));
-          }
+        void this._track(
+          within(async () => {
+            await connection.ready;
+            for (const plan of this._disconnects) {
+              this._logFailure(await plan.invoke(undefined, localOf(connection)));
+            }
+          }),
+        ).catch((e: unknown) => {
+          // Never an unhandled rejection: it would end the process.
+          logger
+            .named('leyyo.websocket.WsServer')
+            .error('websocket disconnect failed', { error: e });
         });
       },
     };
@@ -423,8 +483,12 @@ export class WsServer implements WsSessions {
     if (relay === undefined || this._relay !== undefined) {
       return;
     }
-    await relay.start((message) => {
-      this._deliver(message);
+    await relay.start((message: unknown) => {
+      // What arrives on the channel goes to browsers: only a message of the server's own shape.
+      const checked = this._checkRelayed(message);
+      if (checked !== undefined) {
+        this._deliver(checked);
+      }
     });
     this._relay = relay;
   }
@@ -453,16 +517,42 @@ export class WsServer implements WsSessions {
     await this._send({ room, type, data });
   }
 
-  /** Stops the relay, closes the open connections (1001, going away) and stops the provider. */
+  /**
+   * Stops the relay, stops taking messages, waits for the message handlers still running, closes
+   * the open connections (1001, going away), waits for their `@OnDisconnect` handlers and stops
+   * the provider. The waits share one bound, `drainTimeoutMs` of the provider (10 s by default);
+   * a handler still running after it is logged and left behind. A relay or a connection that
+   * fails to close is logged, and the rest still closes.
+   */
   async close(): Promise<void> {
-    const relay = this._relay;
-    this._relay = undefined;
-    await relay?.stop();
-    for (const connection of this._connections.values()) {
-      connection.close(1001, 'going away');
+    this._isClosing = true;
+    const log = logger.named('leyyo.websocket.WsServer');
+    try {
+      const deadline = Date.now() + (this._provider?.drainTimeoutMs ?? 10_000);
+      const relay = this._relay;
+      this._relay = undefined;
+      try {
+        await relay?.stop();
+      } catch (e) {
+        log.error('websocket relay failed to stop', { error: e });
+      }
+      await this._drain(deadline);
+      for (const connection of [...this._connections.values()]) {
+        try {
+          connection.close(1001, 'going away');
+        } catch (e) {
+          log.error('websocket connection failed to close', { error: e });
+        }
+      }
+      // The disconnect handlers of the connections closed above.
+      await this._drain(deadline);
+      await this._provider?.close();
+      // The disconnect handlers of the connections the provider cut.
+      await this._drain(deadline);
+    } finally {
+      this._provider = undefined;
+      this._isClosing = false;
     }
-    await this._provider?.close();
-    this._provider = undefined;
   }
 
   /** Forgets the handlers and the connections. Only for tests. */
@@ -477,6 +567,44 @@ export class WsServer implements WsSessions {
     this._rooms = new Rooms();
     this._relay = undefined;
     this._pipeline = pipeline;
+    this._running = new Set();
+    this._isClosing = false;
+  }
+
+  /** Keeps `task` among the running handlers until it settles. */
+  private _track<T>(task: Promise<T>): Promise<T> {
+    this._running.add(task);
+    const forget = (): void => {
+      this._running.delete(task);
+    };
+    task.then(forget, forget);
+    return task;
+  }
+
+  /**
+   * Waits for the running handlers, also the ones they start, until `deadline`; the ones still
+   * running then are logged and left behind.
+   */
+  private async _drain(deadline: number): Promise<void> {
+    while (this._running.size > 0) {
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        logger.named('leyyo.websocket.WsServer').warn('websocket handlers still running at close', {
+          running: this._running.size,
+        });
+        return;
+      }
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, left);
+        timer.unref();
+      });
+      try {
+        await Promise.race([Promise.allSettled([...this._running]), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
   }
 
   /**
@@ -497,13 +625,85 @@ export class WsServer implements WsSessions {
     }
   }
 
-  /** Through the relay when it runs, straight to this process's connections otherwise. */
+  /**
+   * Through the relay when it runs, straight to this process's connections otherwise.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-type` for a type the pods would refuse from
+   * the relay.
+   */
   private async _send(message: WsRelayMessage): Promise<void> {
     if (this._relay === undefined) {
       this._deliver(message);
       return;
     }
+    if (!this._isRelayType(message.type)) {
+      throw setupError(
+        'leyyo.websocket.invalid-type',
+        `A message sent through the relay has a dotted kebab-case type such as 'orders.changed', and never ${RESERVED_TYPES.join(', ')}: '${message.type}'`,
+        {
+          type: message.type,
+          reserved: RESERVED_TYPES,
+          hint: "The pods take from the relay only messages of the server's own shape, so a type they would refuse is refused here, before it is lost.",
+          fix: "Name the message in dotted kebab-case: wsServer.broadcast('orders.changed', data).",
+        },
+      );
+    }
     await this._relay.publish(message);
+  }
+
+  /** Whether a type may travel through the relay: a message type, not one of the server's own. */
+  private _isRelayType(type: unknown): boolean {
+    return typeof type === 'string' && TYPE.test(type) && !RESERVED_TYPES.includes(type);
+  }
+
+  /**
+   * A message of the relay when it has the server's shape: only `type` (dotted kebab-case, not
+   * reserved), `data` (plain JSON) and `room` (text), at most `maxPayloadBytes` as JSON. Anything
+   * else (another publisher on the channel, a broken message) is dropped and logged, never sent
+   * to the browsers. The relay's messages are not signed: whoever may publish on the channel
+   * reaches the browsers within this shape.
+   */
+  private _checkRelayed(message: unknown): WsRelayMessage | undefined {
+    const reason = this._relayProblem(message);
+    if (reason === undefined) {
+      return message as WsRelayMessage;
+    }
+    const type =
+      typeof message === 'object' && message !== null && 'type' in message
+        ? message.type
+        : undefined;
+    logger.named('leyyo.websocket.WsServer').warn('relay message dropped', {
+      reason,
+      ...(typeof type === 'string' ? { type: type.slice(0, 64) } : {}),
+    });
+    return undefined;
+  }
+
+  /** Why a message of the relay is refused; `undefined` when it is not. */
+  private _relayProblem(message: unknown): string | undefined {
+    if (typeof message !== 'object' || message === null || Array.isArray(message)) {
+      return 'not-an-object';
+    }
+    if (Object.keys(message).some((key) => !RELAY_FIELDS.includes(key))) {
+      return 'unknown-field';
+    }
+    const { room, type, data } = message as Record<string, unknown>;
+    if (!this._isRelayType(type)) {
+      return 'invalid-type';
+    }
+    if (
+      room !== undefined &&
+      (typeof room !== 'string' || room === '' || room.length > MAX_ROOM_LENGTH)
+    ) {
+      return 'invalid-room';
+    }
+    if (data !== undefined && !isJson(data)) {
+      return 'invalid-data';
+    }
+    const maxBytes = this._provider?.maxPayloadBytes ?? 1_048_576;
+    if (Buffer.byteLength(JSON.stringify({ room, type, data }), 'utf8') > maxBytes) {
+      return 'too-large';
+    }
+    return undefined;
   }
 
   /**
@@ -570,6 +770,35 @@ export class WsServer implements WsSessions {
       wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
       answer = result.ok ? { data: result.body } : { error: result.body };
     }
+    this._answer(connection, message, answer);
+  }
+
+  /**
+   * Sends the answer of a message: to its sender when it asked for one, an error as an `error`
+   * message otherwise. An answer the socket cannot send (its data cannot be written as JSON) is
+   * logged and answered with its error instead, like a handler that failed, so the client is
+   * never left without an answer.
+   */
+  private _answer(connection: Connection, message: WsInbound, answer: WsAnswer): void {
+    try {
+      this._deliverAnswer(connection, message, answer);
+      return;
+    } catch (e) {
+      const log = logger.named('leyyo.websocket.WsServer');
+      log.error('websocket answer cannot be sent', { error: e });
+      const result = toErrorResult(e, asl.correlationId);
+      if ('error' in answer || result.ok) {
+        return;
+      }
+      try {
+        this._deliverAnswer(connection, message, { error: result.body });
+      } catch (again) {
+        log.error('websocket answer cannot be sent', { error: again });
+      }
+    }
+  }
+
+  private _deliverAnswer(connection: Connection, message: WsInbound, answer: WsAnswer): void {
     if (message.answer !== undefined) {
       message.answer(answer);
     } else if ('error' in answer) {
