@@ -1,5 +1,7 @@
 import { connect } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { defineAslRules, provider, type HandlerContext } from '@leyyo/core';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
@@ -158,78 +160,88 @@ describe('[3.1] connection guards', () => {
 
   afterAll(stop);
 
-  it('[3.1.1] a frame larger than the limit closes the connection (1009); the process goes on', async () => {
+  test('[3.1.1] a frame larger than the limit closes the connection (1009); the process goes on', async () => {
     const { socket, closed } = await open(url);
     socket.send('x'.repeat(1024));
-    expect(await closed).toBe(1009);
+    assert.equal(await closed, 1009);
     const next = await open(url);
-    expect(await ask(next.socket, 'tenant.read')).toBeNull();
+    assert.equal(await ask(next.socket, 'tenant.read'), null);
     next.socket.close();
   });
 
-  it('[3.1.2] without allowedOrigins only a browser of the same origin connects', async () => {
-    await expect(open(url, { origin: 'https://evil.test' })).rejects.toBeDefined();
-    await expect(open(url, { origin: `http://localhost:${String(port)}` })).rejects.toBeDefined();
+  test('[3.1.2] without allowedOrigins only a browser of the same origin connects', async () => {
+    await assert.rejects(open(url, { origin: 'https://evil.test' }));
+    await assert.rejects(open(url, { origin: `http://localhost:${String(port)}` }));
     const same = await open(url, { origin: `http://127.0.0.1:${String(port)}` });
     same.socket.close();
     const noBrowser = await open(url);
     noBrowser.socket.close();
   });
 
-  it('[3.1.3] broadcasts and sends reach a connection only after its connect handlers passed', async () => {
+  test('[3.1.3] broadcasts and sends reach a connection only after its connect handlers passed', async () => {
     connectGate = gateOf();
     connectEntered = gateOf();
     const client = await open(`${url}?user=slow`);
     await connectEntered.wait;
     await wsServer.broadcast('early', 1);
     connectGate.open();
-    expect(await ask(client.socket, 'tenant.read')).toBeNull();
+    assert.equal(await ask(client.socket, 'tenant.read'), null);
     await wsServer.broadcast('late', 2);
     const unasked = (): unknown[] =>
       client.frames.filter((f) => (f as { type: string }).type !== 'tenant.read');
-    await expect.poll(unasked).toEqual([{ type: 'late', data: 2 }]);
+    await vi.waitFor(() => {
+      testMatch.same(unasked(), [{ type: 'late', data: 2 }]);
+    });
     client.socket.close();
   });
 
-  it('[3.1.4] a connection that closed never joins a room again', async () => {
+  test('[3.1.4] a connection that closed never joins a room again', async () => {
     joinGate = gateOf();
     joined = undefined;
     // The connections of the tests before have closed on the server too.
-    await expect.poll(() => wsServer.size).toBe(0);
+    await vi.waitFor(() => {
+      assert.equal(wsServer.size, 0);
+    });
     const client = await open(url);
-    await expect.poll(() => wsServer.size).toBe(1);
+    await vi.waitFor(() => {
+      assert.equal(wsServer.size, 1);
+    });
     client.socket.send(JSON.stringify({ type: 'join.later' }));
     client.socket.close();
     await client.closed;
-    await expect.poll(() => wsServer.size).toBe(0);
+    await vi.waitFor(() => {
+      assert.equal(wsServer.size, 0);
+    });
     joinGate.open();
-    await expect.poll(() => joined).toBe(false);
+    await vi.waitFor(() => {
+      assert.equal(joined, false);
+    });
   });
 
-  it('[3.1.5] more messages in flight than the limit close the connection (1008)', async () => {
+  test('[3.1.5] more messages in flight than the limit close the connection (1008)', async () => {
     holdGate = gateOf();
     const client = await open(url);
     for (let index = 0; index < 3; index += 1) {
       client.socket.send(JSON.stringify({ type: 'hold' }));
     }
-    expect(await client.closed).toBe(1008);
+    assert.equal(await client.closed, 1008);
     holdGate.open();
   });
 
-  it("[3.1.6] the upgrade's baggage header is not read by default", async () => {
+  test("[3.1.6] the upgrade's baggage header is not read by default", async () => {
     const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
-    expect(await ask(client.socket, 'tenant.read')).toBeNull();
+    assert.equal(await ask(client.socket, 'tenant.read'), null);
     client.socket.close();
   });
 
-  it('[3.1.7] a refused origin that resets the connection never ends the process', async () => {
+  test('[3.1.7] a refused origin that resets the connection never ends the process', async () => {
     for (let index = 0; index < 5; index += 1) {
       await resetUpgrade(port, '/ws', 'Origin: https://evil.test\r\n');
     }
     // Time for the server to see the resets.
     await new Promise((resolve) => setTimeout(resolve, 50));
     const next = await open(url);
-    expect(await ask(next.socket, 'tenant.read')).toBeNull();
+    assert.equal(await ask(next.socket, 'tenant.read'), null);
     next.socket.close();
   });
 });
@@ -243,9 +255,9 @@ describe('[3.2] trusted baggage', () => {
 
   afterAll(stop);
 
-  it("[3.2.1] with isBaggageTrusted the upgrade's baggage sets the connection's fields", async () => {
+  test("[3.2.1] with isBaggageTrusted the upgrade's baggage sets the connection's fields", async () => {
     const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
-    expect(await ask(client.socket, 'tenant.read')).toBe('t-3');
+    assert.equal(await ask(client.socket, 'tenant.read'), 't-3');
     client.socket.close();
   });
 });
@@ -260,21 +272,23 @@ describe('[3.3] slow clients and shutdown', () => {
 
   afterAll(stop);
 
-  it('[3.3.1] a client that reads slower than it is sent to is closed (1013), not buffered without end', async () => {
+  test('[3.3.1] a client that reads slower than it is sent to is closed (1013), not buffered without end', async () => {
     const client = await open(url);
-    await expect.poll(() => wsServer.size).toBe(1);
+    await vi.waitFor(() => {
+      assert.equal(wsServer.size, 1);
+    });
     client.socket.pause();
     const chunk = 'x'.repeat(65_536);
     for (let index = 0; index < 200; index += 1) {
       await wsServer.broadcast('bulk', chunk);
     }
     client.socket.resume();
-    expect(await client.closed).toBe(1013);
-    expect(client.frames.length).toBeLessThan(200);
+    assert.equal(await client.closed, 1013);
+    assert.ok(client.frames.length < 200);
   });
 
   // The last test: it closes the server.
-  it('[3.3.2] shutdown closes a connection with 1001 and cuts one that never answers it', async () => {
+  test('[3.3.2] shutdown closes a connection with 1001 and cuts one that never answers it', async () => {
     const socket = connect(port, '127.0.0.1');
     let received = '';
     socket.setEncoding('latin1');
@@ -293,11 +307,13 @@ describe('[3.3] slow clients and shutdown', () => {
         'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
         'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
     );
-    await expect.poll(() => wsServer.size).toBe(1);
+    await vi.waitFor(() => {
+      assert.equal(wsServer.size, 1);
+    });
     const startedAt = Date.now();
     await wsServer.close();
-    expect(Date.now() - startedAt).toBeLessThan(5_000);
+    assert.ok(Date.now() - startedAt < 5_000);
     await ended;
-    expect(received).toContain('\u0003\u00e9going away');
+    assert.ok(received.includes('\u0003\u00e9going away'));
   });
 });

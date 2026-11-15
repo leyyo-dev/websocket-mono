@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { provider } from '@leyyo/core';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
@@ -54,33 +56,33 @@ describe('[2.1] ws frames', () => {
     provider.$testClear('http-server');
   });
 
-  it('[2.1.1] a frame that is not a message is answered with InvalidMessageError', async () => {
+  test('[2.1.1] a frame that is not a message is answered with InvalidMessageError', async () => {
     const { socket, frame } = await open(url);
     for (const bad of ['not json', '[1]', '{"id":1}', '{"type":"echo","id":{}}']) {
       const next = frame();
       socket.send(bad);
-      expect(await next).toMatchObject({
+      testMatch.like(await next, {
         type: 'error',
         data: { name: 'leyyo.websocket.InvalidMessageError' },
       });
     }
     const binary = frame();
     socket.send(Buffer.from('{"type":"echo"}'));
-    expect(await binary).toMatchObject({
+    testMatch.like(await binary, {
       type: 'error',
       data: { name: 'leyyo.websocket.InvalidMessageError' },
     });
     const answer = frame();
     socket.send(JSON.stringify({ type: 'echo', id: 1 }));
-    expect(await answer).toEqual({ type: 'echo', replyTo: 1, data: 'echo' });
+    testMatch.same(await answer, { type: 'echo', replyTo: 1, data: 'echo' });
     socket.close();
   });
 
-  it('[2.1.2] the heartbeat closes a client that stops answering pings', async () => {
+  test('[2.1.2] the heartbeat closes a client that stops answering pings', async () => {
     const { socket } = await open(url, false);
     const code = await new Promise<number>((resolve) => {
       socket.once('close', resolve);
     });
-    expect(code).toBe(1006);
+    assert.equal(code, 1006);
   });
 });

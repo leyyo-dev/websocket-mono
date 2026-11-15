@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { container, DeveloperError, systemInfo, token } from '@leyyo/core';
 import { pubsubs, type PubsubBase } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
@@ -17,7 +19,7 @@ async function open(name?: string): Promise<PubsubMemory> {
 }
 
 describe('[2.1] pub/sub relay', () => {
-  it('[2.1.1] every pod gets what any pod publishes, itself included', async () => {
+  test('[2.1.1] every pod gets what any pod publishes, itself included', async () => {
     const pubsub = await open();
     const podA: WsRelayMessage[] = [];
     const podB: WsRelayMessage[] = [];
@@ -32,31 +34,32 @@ describe('[2.1] pub/sub relay', () => {
       { type: 'all', data: { n: 1 } },
       { room: 'users.bob', type: 'news', data: { to: 'bob' } },
     ];
-    expect(podA).toEqual(expected);
-    expect(podB).toEqual(expected);
+    testMatch.same(podA, expected);
+    testMatch.same(podB, expected);
     await relayA.stop();
     await relayB.stop();
   });
 
-  it('[2.1.2] the channel is the service channel or the given one; the connection by its name', async () => {
+  test('[2.1.2] the channel is the service channel or the given one; the connection by its name', async () => {
     const events = await open('events');
     const service = (systemInfo.serviceName ?? 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    expect(pubsubRelay().channel).toBe(`${service}.ws-message-sent`);
+    assert.equal(pubsubRelay().channel, `${service}.ws-message-sent`);
     const relay = pubsubRelay({ pubsub: 'events', channel: 'orders.ws-message-sent' });
     await relay.start(() => undefined);
     await relay.publish({ type: 'all', data: 1 });
-    expect([...events.native.keys()]).toEqual(['orders.ws-message-sent']);
+    testMatch.same([...events.native.keys()], ['orders.ws-message-sent']);
     await relay.stop();
   });
 
-  it('[2.1.3] publishing before start, or without a connection, is a developer error', async () => {
-    await expect(pubsubRelay().publish({ type: 'all', data: 1 })).rejects.toThrow(DeveloperError);
-    await expect(pubsubRelay({ pubsub: 'missing' }).start(() => undefined)).rejects.toThrow(
-      expect.objectContaining({ code: 'leyyo.pubsub.not-found' }),
+  test('[2.1.3] publishing before start, or without a connection, is a developer error', async () => {
+    await assert.rejects(pubsubRelay().publish({ type: 'all', data: 1 }), DeveloperError);
+    await assert.rejects(
+      pubsubRelay({ pubsub: 'missing' }).start(() => undefined),
+      testMatch.error({ code: 'leyyo.pubsub.not-found' }),
     );
   });
 
-  it('[2.1.4] the connection may come through a DI token; something else is refused', async () => {
+  test('[2.1.4] the connection may come through a DI token; something else is refused', async () => {
     const events = await open('by-token');
     const good = token<PubsubBase>('test.ws.pubsub.Events');
     const bad = token<PubsubBase>('test.ws.pubsub.NotAPubsub');
@@ -65,10 +68,11 @@ describe('[2.1] pub/sub relay', () => {
     const relay = pubsubRelay({ pubsub: good, channel: 'orders.ws-message-sent' });
     await relay.start(() => undefined);
     await relay.publish({ type: 'all', data: 1 });
-    expect([...events.native.keys()]).toEqual(['orders.ws-message-sent']);
+    testMatch.same([...events.native.keys()], ['orders.ws-message-sent']);
     await relay.stop();
-    await expect(pubsubRelay({ pubsub: bad }).start(() => undefined)).rejects.toThrow(
-      expect.objectContaining({ code: 'leyyo.websocket.pubsub.not-a-pubsub' }),
+    await assert.rejects(
+      pubsubRelay({ pubsub: bad }).start(() => undefined),
+      testMatch.error({ code: 'leyyo.websocket.pubsub.not-a-pubsub' }),
     );
   });
 });

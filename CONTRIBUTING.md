@@ -40,6 +40,10 @@ package's `src/fqn.ts` (`FQN.of('X')`, prefix `leyyo.websocket`).
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
+- `describe`/`test` are imported from `vitest` (never `it`); assertions use `node:assert`
+  (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
+  where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
+  `expect`; ESLint asks for `test` and for an assertion in every test.
 - Every provider runs the shared provider tests: `wsSuite` of `@leyyo/websocket/testing`, on a
   real port with the provider's own client.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, provider } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
@@ -42,7 +43,7 @@ afterEach(async () => {
 });
 
 describe('[5.1] metrics', () => {
-  it('[5.1.1] open connections are a gauge; messages are counted by type and result', async () => {
+  test('[5.1.1] open connections are a gauge; messages are counted by type and result', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     wsMetrics.attach(service);
@@ -68,10 +69,10 @@ describe('[5.1] metrics', () => {
     second.closed(1000, '');
     second.closed(1000, '');
     const text = await service.render();
-    expect(text).toContain('websocket_connections{connection="live"} 1');
-    expect(text).toContain('websocket_messages_total{type="stock.count",result="ok"} 2');
-    expect(text).toContain('websocket_messages_total{type="stock.fail",result="error"} 1');
-    expect(text).toContain('websocket_messages_total{type="unknown",result="error"} 1');
-    expect(text).not.toContain('whatever');
+    assert.ok(text.includes('websocket_connections{connection="live"} 1'));
+    assert.ok(text.includes('websocket_messages_total{type="stock.count",result="ok"} 2'));
+    assert.ok(text.includes('websocket_messages_total{type="stock.fail",result="error"} 1'));
+    assert.ok(text.includes('websocket_messages_total{type="unknown",result="error"} 1'));
+    assert.ok(!text.includes('whatever'));
   });
 });

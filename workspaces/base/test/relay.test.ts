@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { defineAslRules, DeveloperError, provider } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnConnect,
@@ -76,39 +77,39 @@ afterEach(async () => {
 });
 
 describe('[4.1] relay', () => {
-  it('[4.1.1] without a relay, broadcast reaches the connections of this process', async () => {
+  test('[4.1.1] without a relay, broadcast reaches the connections of this process', async () => {
     await mount(undefined);
     const sent = await connect();
     await wsServer.broadcast('all', { n: 1 });
-    expect(sent).toEqual([{ type: 'all', data: { n: 1 } }]);
+    testMatch.same(sent, [{ type: 'all', data: { n: 1 } }]);
   });
 
-  it('[4.1.2] with a relay, broadcast and toRoom go to it and arrive when it delivers', async () => {
+  test('[4.1.2] with a relay, broadcast and toRoom go to it and arrive when it delivers', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     const sent = await connect();
     await wsServer.broadcast('all', { n: 1 });
     await wsServer.toRoom('users.bob', 'news', { to: 'bob' });
-    expect(relay.published).toEqual([
+    testMatch.same(relay.published, [
       { type: 'all', data: { n: 1 } },
       { room: 'users.bob', type: 'news', data: { to: 'bob' } },
     ]);
-    expect(sent).toEqual([]);
+    testMatch.same(sent, []);
     relay.echo();
-    expect(sent).toEqual([{ type: 'all', data: { n: 1 } }]);
+    testMatch.same(sent, [{ type: 'all', data: { n: 1 } }]);
   });
 
-  it('[4.1.3] the relay is started once and stopped when the server closes', async () => {
+  test('[4.1.3] the relay is started once and stopped when the server closes', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     const deliver = relay.deliver;
     await wsServer.connectRelay();
-    expect(relay.deliver).toBe(deliver);
+    assert.equal(relay.deliver, deliver);
     await wsServer.close();
-    expect(relay.isStopped).toBe(true);
+    assert.equal(relay.isStopped, true);
   });
 
-  it('[4.1.4] a relayed message of another shape is dropped, never sent to the connections', async () => {
+  test('[4.1.4] a relayed message of another shape is dropped, never sent to the connections', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     const sent = await connect();
@@ -138,25 +139,28 @@ describe('[4.1] relay', () => {
       { type: 'all', data: 'x'.repeat(1_048_577) },
     ];
     for (const message of wrong) {
-      expect(() => relay.deliver?.(message as WsRelayMessage)).not.toThrow();
+      assert.doesNotThrow(() => relay.deliver?.(message as WsRelayMessage));
     }
-    expect(sent).toEqual([]);
+    testMatch.same(sent, []);
     relay.deliver?.({ type: 'all', data: { n: 1 } });
     relay.deliver?.({ type: 'orders.changed' } as WsRelayMessage);
-    expect(sent).toEqual([
+    testMatch.same(sent, [
       { type: 'all', data: { n: 1 } },
       { type: 'orders.changed', data: undefined },
     ]);
   });
 
-  it('[4.1.5] a type the pods would refuse from the relay is refused when it is sent', async () => {
+  test('[4.1.5] a type the pods would refuse from the relay is refused when it is sent', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
-    await expect(wsServer.broadcast('error', { n: 1 })).rejects.toBeInstanceOf(DeveloperError);
-    await expect(wsServer.toRoom('users.bob', 'Orders Changed', 1)).rejects.toMatchObject({
-      code: 'leyyo.websocket.invalid-type',
-    });
-    expect(relay.published).toEqual([]);
+    await assert.rejects(wsServer.broadcast('error', { n: 1 }), DeveloperError);
+    await assert.rejects(
+      wsServer.toRoom('users.bob', 'Orders Changed', 1),
+      testMatch.error({
+        code: 'leyyo.websocket.invalid-type',
+      }),
+    );
+    testMatch.same(relay.published, []);
   });
 });
 
@@ -166,7 +170,7 @@ const wsTenant = defineAslRules<{ tenantId: string }>('test.ws.Tenant', {
 });
 
 describe('[4.2] propagation', () => {
-  it('[4.2.1] the baggage of the handshake is in the connection context', async () => {
+  test('[4.2.1] the baggage of the handshake is in the connection context', async () => {
     @WsController()
     class TenantSocket {
       @OnConnect()
@@ -182,7 +186,9 @@ describe('[4.2] propagation', () => {
       { send: () => undefined, close: () => undefined },
       { path: '/ws', query: {}, headers: { baggage: 'test.ws.Tenant.tenantId=%22t-2%22' } },
     );
-    await expect.poll(() => seenTenants).toEqual(['t-2']);
+    await vi.waitFor(() => {
+      testMatch.same(seenTenants, ['t-2']);
+    });
   });
 });
 

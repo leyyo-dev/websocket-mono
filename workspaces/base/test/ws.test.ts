@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { provider } from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
@@ -34,12 +36,13 @@ describe('[2.1] setup', () => {
     provider.$testClear('http-server');
   });
 
-  it('[2.1.1] the path is kebab-case segments; the defaults are set', () => {
-    expect(() => FakeWsProvider.create(undefined, true).ws({ path: 'ws' }).attach()).toThrow(
-      expect.objectContaining({ code: 'leyyo.websocket.invalid-path' }),
+  test('[2.1.1] the path is kebab-case segments; the defaults are set', () => {
+    assert.throws(
+      () => FakeWsProvider.create(undefined, true).ws({ path: 'ws' }).attach(),
+      testMatch.error({ code: 'leyyo.websocket.invalid-path' }),
     );
     const ws = FakeWsProvider.create(undefined, true).ws({ path: '/live/orders' }).attach();
-    expect(ws).toMatchObject({
+    testMatch.like(ws, {
       area: 'ws',
       path: '/live/orders',
       maxPayloadBytes: 1_048_576,
@@ -47,7 +50,7 @@ describe('[2.1] setup', () => {
     });
   });
 
-  it('[2.1.2] a message type is dotted kebab-case and never error, ping, pong or auth', () => {
+  test('[2.1.2] a message type is dotted kebab-case and never error, ping, pong or auth', () => {
     for (const type of [
       'Orders.create',
       'orders_create',
@@ -57,38 +60,45 @@ describe('[2.1] setup', () => {
       'auth',
       'orders.',
     ]) {
-      expect(() => {
-        class BadSocket {
-          @OnMessage(type)
-          take(): string {
-            return type;
+      assert.throws(
+        () => {
+          class BadSocket {
+            @OnMessage(type)
+            take(): string {
+              return type;
+            }
           }
-        }
-        return BadSocket;
-      }).toThrow(expect.objectContaining({ code: 'leyyo.websocket.invalid-type' }));
+          return BadSocket;
+        },
+        testMatch.error({ code: 'leyyo.websocket.invalid-type' }),
+      );
     }
   });
 
-  it('[2.1.3] without controllers and a provider nothing mounts; controllers need both servers', () => {
-    expect(wsServer.mount({ controllers: [] })).toBeUndefined();
-    expect(() => wsServer.mount({ controllers: [OrderSocket] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.websocket.no-server' }),
+  test('[2.1.3] without controllers and a provider nothing mounts; controllers need both servers', () => {
+    assert.equal(wsServer.mount({ controllers: [] }), undefined);
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket] }),
+      testMatch.error({ code: 'leyyo.websocket.no-server' }),
     );
     FakeWsProvider.create(undefined, true).attach();
-    expect(() => wsServer.mount({ controllers: [OrderSocket] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.websocket.no-http-server' }),
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket] }),
+      testMatch.error({ code: 'leyyo.websocket.no-http-server' }),
     );
   });
 
-  it('[2.1.4] a server that cannot upgrade is refused; one type has one handler', () => {
+  test('[2.1.4] a server that cannot upgrade is refused; one type has one handler', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     FakeWsProvider.create(undefined, true).attach();
-    expect(() => wsServer.mount({ controllers: [OrderSocket] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.http.upgrade-unsupported' }),
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket] }),
+      testMatch.error({ code: 'leyyo.http.upgrade-unsupported' }),
     );
     wsServer.$testReset();
-    expect(() => wsServer.mount({ controllers: [OrderSocket, OtherOrderSocket] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.websocket.duplicate-message' }),
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket, OtherOrderSocket] }),
+      testMatch.error({ code: 'leyyo.websocket.duplicate-message' }),
     );
   });
 });
@@ -101,7 +111,7 @@ describe('[2.2] answers that cannot be sent', () => {
     provider.$testClear('http-server');
   });
 
-  it('[2.2.1] an answer the socket cannot send is answered with its error; the process goes on', async () => {
+  test('[2.2.1] an answer the socket cannot send is answered with its error; the process goes on', async () => {
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create().attach();
     wsServer.mount({ controllers: [OrderSocket] });
@@ -124,12 +134,12 @@ describe('[2.2] answers that cannot be sent', () => {
         },
       });
     });
-    expect(answers).toHaveLength(2);
-    expect(answers[0]).toEqual({ data: 'created' });
-    expect(answers[1]).toMatchObject({ error: { name: 'InternalError' } });
+    assert.equal(answers.length, 2);
+    testMatch.same(answers[0], { data: 'created' });
+    testMatch.like(answers[1], { error: { name: 'InternalError' } });
   });
 
-  it('[2.2.2] a socket that fails to send never ends the process; the next messages go on', async () => {
+  test('[2.2.2] a socket that fails to send never ends the process; the next messages go on', async () => {
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create().attach();
     wsServer.mount({ controllers: [OrderSocket] });
@@ -149,8 +159,8 @@ describe('[2.2] answers that cannot be sent', () => {
     const answer = await new Promise<WsAnswer>((resolve) => {
       session.receive({ type: 'orders.create', data: undefined, answer: resolve });
     });
-    expect(answer).toEqual({ data: 'created' });
-    expect(sent).toEqual(['pong']);
+    testMatch.same(answer, { data: 'created' });
+    testMatch.same(sent, ['pong']);
     session.closed(1000, '');
   });
 });
@@ -207,7 +217,7 @@ describe('[2.3] close waits for the running handlers', () => {
   }
   const sessions: ReturnType<typeof wsServer.open>[] = [];
 
-  it('[2.3.1] a message handler and the disconnect handlers finish before the provider closes', async () => {
+  test('[2.3.1] a message handler and the disconnect handlers finish before the provider closes', async () => {
     MemoryHttpProvider.create().attach();
     const ws = FakeWsProvider.create().attach();
     vi.spyOn(ws, 'close').mockImplementation(() => {
@@ -218,18 +228,18 @@ describe('[2.3] close waits for the running handlers', () => {
     const socket = connect();
     sessions[0]?.receive({ type: 'orders.slow', data: undefined, answer: () => undefined });
     await vi.waitFor(() => {
-      expect(steps).toEqual(['message started']);
+      testMatch.same(steps, ['message started']);
     });
     let isClosed = false;
     const closing = wsServer.close().then(() => {
       isClosed = true;
     });
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(isClosed).toBe(false);
+    assert.equal(isClosed, false);
     release();
     await closing;
-    expect(socket.closes).toEqual([1001]);
-    expect(steps).toEqual([
+    testMatch.same(socket.closes, [1001]);
+    testMatch.same(steps, [
       'message started',
       'message done',
       'disconnect done',
@@ -237,25 +247,25 @@ describe('[2.3] close waits for the running handlers', () => {
     ]);
   });
 
-  it('[2.3.2] a handler that never ends holds the close only for drainTimeoutMs', async () => {
+  test('[2.3.2] a handler that never ends holds the close only for drainTimeoutMs', async () => {
     MemoryHttpProvider.create().attach();
     const ws = FakeWsProvider.create().ws({ drainTimeoutMs: 50 }).attach();
-    expect(ws.drainTimeoutMs).toBe(50);
+    assert.equal(ws.drainTimeoutMs, 50);
     const closed = vi.spyOn(ws, 'close');
     wsServer.mount({ controllers: [SlowSocket] });
     connect();
     sessions[0]?.receive({ type: 'orders.slow', data: undefined, answer: () => undefined });
     await vi.waitFor(() => {
-      expect(steps).toEqual(['message started']);
+      testMatch.same(steps, ['message started']);
     });
     const started = Date.now();
     await wsServer.close();
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(closed).toHaveBeenCalledOnce();
-    expect(steps).not.toContain('message done');
+    assert.ok(Date.now() - started < 1_000);
+    assert.equal(closed.mock.calls.length, 1);
+    assert.ok(!steps.includes('message done'));
   });
 
-  it('[2.3.3] a relay that fails to stop still lets the connections and the provider close', async () => {
+  test('[2.3.3] a relay that fails to stop still lets the connections and the provider close', async () => {
     const relay: WsRelay = {
       start: () => Promise.resolve(),
       publish: () => Promise.resolve(),
@@ -268,8 +278,8 @@ describe('[2.3] close waits for the running handlers', () => {
     await wsServer.connectRelay();
     const socket = connect();
     await wsServer.close();
-    expect(socket.closes).toEqual([1001]);
-    expect(closed).toHaveBeenCalledOnce();
-    expect(steps).toEqual(['disconnect done']);
+    testMatch.same(socket.closes, [1001]);
+    assert.equal(closed.mock.calls.length, 1);
+    testMatch.same(steps, ['disconnect done']);
   });
 });
