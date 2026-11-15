@@ -10,7 +10,7 @@ import {
   systemInfo,
   token,
 } from '@leyyo/core';
-import { pubsubs, type PubsubBase } from '@leyyo/pubsub';
+import { pubsubs, type PubsubBase, PubsubUnavailableError } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 import type { WsRelayMessage } from '@leyyo/websocket';
 import { pubsubRelay } from '@leyyo/websocket-pubsub';
@@ -110,6 +110,21 @@ describe('[2.1] pub/sub relay', () => {
         .length,
       1,
     );
+    await relay.stop();
+  });
+
+  test('[2.1.6] on a pub/sub that is not open the start fails with PubsubUnavailableError, not a developer error, so the server tries it again; once open it starts', async () => {
+    const pubsub = PubsubMemory.create().configure({}).attach();
+    const relay = pubsubRelay();
+    const failed = await relay.start(() => undefined).catch((e: unknown) => e);
+    assert.ok(failed instanceof PubsubUnavailableError);
+    assert.ok(!(failed instanceof DeveloperError));
+    await pubsub.connect();
+    const got: WsRelayMessage[] = [];
+    await relay.start((m) => got.push(m));
+    await relay.publish({ type: 'all', data: 1 });
+    await pubsub.drain();
+    testMatch.same(got, [{ type: 'all', data: 1 }]);
     await relay.stop();
   });
 });

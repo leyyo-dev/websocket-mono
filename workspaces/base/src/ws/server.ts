@@ -12,6 +12,7 @@ import {
   type CompileOptions,
   correlation,
   defineEndpoint,
+  DeveloperError,
   defineHost,
   HandlerContext,
   type HandlerPlan,
@@ -103,6 +104,13 @@ const TYPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$/;
  * `auth` (new credentials for the open connection).
  */
 const RESERVED_TYPES: readonly string[] = ['error', 'ping', 'pong', 'auth'];
+
+/** The first wait before a relay that could not start is tried again, in milliseconds. */
+const RELAY_RETRY_MS = 1000;
+/** The longest wait between two tries to start the relay, in milliseconds. */
+const MAX_RELAY_RETRY_MS = 30_000;
+/** How often a message that reached only this pod is warned about at most, in milliseconds. */
+const LOCAL_WARN_MS = 60_000;
 
 /** The fields of a relayed message; any other is refused. */
 const RELAY_FIELDS: readonly string[] = ['room', 'type', 'data'];
@@ -327,6 +335,12 @@ export class WsServer implements WsSessions {
   private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
   private _relay: WsRelay | undefined;
+  /** The next try to start the relay, while one waits. */
+  private _relayRetry: NodeJS.Timeout | undefined;
+  /** Tries to start the relay that failed in a row: the wait before the next one grows with them. */
+  private _relayFailures = 0;
+  /** When a message that reached only this pod (the relay not started) was warned about last. */
+  private _localWarnedAt = 0;
   /** The application's middleware, which a message without a handler runs too. */
   private _pipeline: PipelineSettings = pipeline;
   /** The handlers running now (connect, message, disconnect); `close` waits for them. */
@@ -543,21 +557,26 @@ export class WsServer implements WsSessions {
 
   /**
    * Starts the relay of the mounted provider, when it has one; the lifecycle does it right after
-   * `mount`.
+   * `mount`. A relay that cannot start (its pub/sub connection is down) is logged and tried again
+   * in the background with a growing wait (1 s doubled up to 30 s) until it starts or the server
+   * closes; meanwhile broadcasts and room messages reach only this pod, with a warning at most once
+   * a minute.
+   * @throws {DeveloperError} When the relay is set up wrong (its `start` throws one); it is not
+   * tried again.
    */
   async connectRelay(): Promise<void> {
     const relay = this._provider?.relay;
-    if (relay === undefined || this._relay !== undefined) {
+    if (relay === undefined || this._relay !== undefined || this._relayRetry !== undefined) {
       return;
     }
-    await relay.start((message: unknown) => {
-      // What arrives on the channel goes to browsers: only a message of the server's own shape.
-      const checked = this._checkRelayed(message);
-      if (checked !== undefined) {
-        this._deliver(checked);
+    try {
+      await this._startRelay(relay);
+    } catch (e) {
+      if (e instanceof DeveloperError) {
+        throw e;
       }
-    });
-    this._relay = relay;
+      this._retryRelay(relay, e);
+    }
   }
 
   /**
@@ -599,6 +618,9 @@ export class WsServer implements WsSessions {
       const deadline = Date.now() + (this._provider?.drainTimeoutMs ?? 10_000);
       const relay = this._relay;
       this._relay = undefined;
+      clearTimeout(this._relayRetry);
+      this._relayRetry = undefined;
+      this._relayFailures = 0;
       try {
         await relay?.stop();
       } catch (e) {
@@ -637,6 +659,10 @@ export class WsServer implements WsSessions {
     this._connections = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
+    clearTimeout(this._relayRetry);
+    this._relayRetry = undefined;
+    this._relayFailures = 0;
+    this._localWarnedAt = 0;
     this._pipeline = pipeline;
     this._running = new Set();
     this._isClosing = false;
@@ -696,6 +722,68 @@ export class WsServer implements WsSessions {
     }
   }
 
+  /** Starts a relay; what arrives on its channel goes to this pod's connections. */
+  private async _startRelay(relay: WsRelay): Promise<void> {
+    await relay.start((message: unknown) => {
+      // What arrives on the channel goes to browsers: only a message of the server's own shape.
+      const checked = this._checkRelayed(message);
+      if (checked !== undefined) {
+        this._deliver(checked);
+      }
+    });
+    this._relay = relay;
+    this._relayFailures = 0;
+  }
+
+  /**
+   * Tries to start the relay again after a growing wait (1 s doubled up to 30 s), until it starts,
+   * the server closes or another provider is mounted. A `DeveloperError` ends the tries.
+   */
+  private _retryRelay(relay: WsRelay, e: unknown): void {
+    const log = logger.named('leyyo.websocket.WsServer');
+    this._relayFailures += 1;
+    const waitMs = Math.min(
+      RELAY_RETRY_MS * 2 ** Math.min(this._relayFailures - 1, 5),
+      MAX_RELAY_RETRY_MS,
+    );
+    log.warn(
+      'the websocket relay could not start; broadcasts and room messages reach only this pod until it does',
+      { error: e, failures: this._relayFailures, retryInMs: waitMs },
+    );
+    this._relayRetry = setTimeout(() => {
+      this._relayRetry = undefined;
+      if (this._isClosing || this._relay !== undefined || this._provider?.relay !== relay) {
+        return;
+      }
+      this._startRelay(relay).then(
+        () => {
+          log.info('the websocket relay started');
+        },
+        (again: unknown) => {
+          if (again instanceof DeveloperError) {
+            log.error('the websocket relay cannot start; it is not tried again', { error: again });
+            return;
+          }
+          this._retryRelay(relay, again);
+        },
+      );
+    }, waitMs);
+    // A wait for the relay never keeps the process alive.
+    this._relayRetry.unref();
+  }
+
+  /** Warns, at most once a minute, that a message reached only this pod: the relay has not started. */
+  private _warnLocal(type: string): void {
+    const now = Date.now();
+    if (now - this._localWarnedAt < LOCAL_WARN_MS) {
+      return;
+    }
+    this._localWarnedAt = now;
+    logger
+      .named('leyyo.websocket.WsServer')
+      .warn('a websocket message reached only this pod: the relay has not started', { type });
+  }
+
   /**
    * Through the relay when it runs, straight to this process's connections otherwise.
    * @throws {DeveloperError} `leyyo.websocket.invalid-type` for a type the pods would refuse from
@@ -703,6 +791,10 @@ export class WsServer implements WsSessions {
    */
   private async _send(message: WsRelayMessage): Promise<void> {
     if (this._relay === undefined) {
+      if (this._provider?.relay !== undefined) {
+        // A relay is set up but has not started (it is tried again): the other pods miss it.
+        this._warnLocal(message.type);
+      }
       this._deliver(message);
       return;
     }

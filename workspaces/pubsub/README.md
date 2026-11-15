@@ -51,5 +51,9 @@ await wsServer.toRoom('users.42', 'orders.order-shipped', { orderId }); // on wh
   service needs the same key. A signature is taken once per process, so one relay per channel and
   process. Without the key messages are not signed: keep the channel's credentials to the
   service.
+- When the pub/sub connection is down as the server starts (an optional one), the relay cannot
+  start: the start goes on, the server tries the relay again with a growing wait (1 s doubled up
+  to 30 s) until it starts, and meanwhile broadcasts and room messages reach only this pod, with a
+  warning at most once a minute.
 - Delivery is at most once, like the sockets; `wsServer.send(connectionId, ...)` stays on the pod
   of the connection, so reach a user through a room their connections join.

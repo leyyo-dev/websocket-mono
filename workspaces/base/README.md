@@ -124,6 +124,12 @@ in all, closes every connection with 1001 and waits at most `closeTimeoutMs` (5 
 close handshakes; the connections still open after it are cut. A relay that fails to stop is
 logged, and the rest still closes.
 
+A relay (`relay` of `.ws(...)`) is started right after the handlers are mounted. One that cannot
+start (its pub/sub connection is down) does not stop the start: it is logged and tried again with
+a growing wait (1 s doubled up to 30 s) until it starts or the server closes, and meanwhile
+`broadcast` and `toRoom` reach only this pod's connections, with a warning at most once a minute.
+A relay set up wrong (a `DeveloperError` from its start) fails the start and is not tried again.
+
 ## Messages of the server
 
 `error`, `ping`, `pong` and `auth` belong to the server; no `@OnMessage` takes them. Next to the

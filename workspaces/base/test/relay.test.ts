@@ -1,6 +1,12 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineAslRules, DeveloperError, provider } from '@leyyo/core';
+import {
+  defineAslRules,
+  DeveloperError,
+  logger,
+  provider,
+  ServiceUnavailableError,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
@@ -70,6 +76,7 @@ async function mount(relay: WsRelay | undefined): Promise<void> {
 }
 
 afterEach(async () => {
+  logger.$testReset();
   await wsServer.close();
   wsServer.$testReset();
   provider.$testClear('ws');
@@ -161,6 +168,77 @@ describe('[4.1] relay', () => {
       }),
     );
     testMatch.same(relay.published, []);
+  });
+
+  test('[4.1.6] a relay that cannot start lets the start go on; messages reach this pod with a warning, and it is tried again until it starts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const relay = new RecordingRelay();
+      let failures = 2;
+      const start = relay.start.bind(relay);
+      relay.start = (deliver) => {
+        if (failures > 0) {
+          failures -= 1;
+          return Promise.reject(new ServiceUnavailableError({ op: 'subscribe' }));
+        }
+        return start(deliver);
+      };
+      const lines = logger.$testCapture();
+      const warned = (start: string): number =>
+        lines.filter((l) => l.message.startsWith(start)).length;
+      await mount(relay);
+      assert.equal(relay.deliver, undefined);
+      const sent = await connect();
+      await wsServer.broadcast('all', { n: 1 });
+      await wsServer.broadcast('all', { n: 2 });
+      testMatch.same(sent, [
+        { type: 'all', data: { n: 1 } },
+        { type: 'all', data: { n: 2 } },
+      ]);
+      testMatch.same(relay.published, []);
+      // One warning per failed start, one for the messages that stayed on this pod.
+      assert.equal(warned('a websocket message reached only this pod'), 1);
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.equal(relay.deliver, undefined);
+      await vi.advanceTimersByTimeAsync(2000);
+      assert.notEqual(relay.deliver, undefined);
+      assert.equal(warned('the websocket relay could not start'), 2);
+      await wsServer.broadcast('all', { n: 3 });
+      testMatch.same(relay.published, [{ type: 'all', data: { n: 3 } }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('[4.1.7] a relay set up wrong fails the start and is not tried again; a closed server stops the tries', async () => {
+    vi.useFakeTimers();
+    try {
+      const wrong = new RecordingRelay();
+      let tries = 0;
+      wrong.start = () => {
+        tries += 1;
+        return Promise.reject(new DeveloperError('test.ws.no-channel', 'no channel'));
+      };
+      await assert.rejects(mount(wrong), DeveloperError);
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.equal(tries, 1);
+      await wsServer.close();
+      wsServer.$testReset();
+      provider.$testClear('ws');
+      provider.$testClear('http-server');
+      const down = new RecordingRelay();
+      let downTries = 0;
+      down.start = () => {
+        downTries += 1;
+        return Promise.reject(new ServiceUnavailableError({ op: 'subscribe' }));
+      };
+      await mount(down);
+      await wsServer.close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.equal(downTries, 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
