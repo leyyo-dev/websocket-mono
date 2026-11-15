@@ -307,8 +307,9 @@ describe('[3.3] slow clients and shutdown', () => {
         'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
         'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
     );
+    // The answer to its own handshake, not only a connection of a test before it.
     await vi.waitFor(() => {
-      assert.equal(wsServer.size, 1);
+      assert.ok(received.startsWith('HTTP/1.1 101 '));
     });
     const startedAt = Date.now();
     await wsServer.close();
