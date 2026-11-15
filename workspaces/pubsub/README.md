@@ -44,7 +44,12 @@ await wsServer.toRoom('users.42', 'orders.order-shipped', { orderId }); // on wh
   or channel; the `main` connection and the service's channel otherwise.
 - A pod sends on only messages of the server's shape (`type` in dotted kebab-case and not
   reserved, plain JSON `data`, a text `room`, within `maxPayloadBytes`); anything else on the
-  channel is dropped and logged. The messages are not signed: whoever may publish on the channel
-  reaches the browsers within that shape, so keep the channel's credentials to the service.
+  channel is dropped and logged.
+- With `WS_RELAY_KEY` (32 bytes or more; `WS_RELAY_PREVIOUS_KEY` while a rotation runs) every
+  message is signed and one without a valid signature is dropped, at most one warning a minute:
+  whoever may publish on the channel but has no key cannot reach the browsers. Every pod of the
+  service needs the same key. A signature is taken once per process, so one relay per channel and
+  process. Without the key messages are not signed: keep the channel's credentials to the
+  service.
 - Delivery is at most once, like the sockets; `wsServer.send(connectionId, ...)` stays on the pod
   of the connection, so reach a user through a room their connections join.

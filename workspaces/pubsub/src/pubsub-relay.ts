@@ -1,6 +1,21 @@
-import { container, DeveloperError, systemInfo, Token } from '@leyyo/core';
+import {
+  config,
+  container,
+  DeveloperError,
+  hubSigning,
+  logger,
+  systemInfo,
+  Token,
+  type HubSigningKeys,
+} from '@leyyo/core';
 import { PubsubBase, pubsubs, type Subscription } from '@leyyo/pubsub';
 import type { WsRelay, WsRelayMessage } from '@leyyo/websocket';
+import { WsRelayConfig } from './config/relay.config.ts';
+
+const log = logger.named('leyyo.websocket.pubsub.Relay');
+
+/** How often a dropped relay message is warned about at most. */
+const DROP_WARN_MS = 60_000;
 
 /** Options of `pubsubRelay`. */
 export interface PubsubRelayOptions {
@@ -16,12 +31,15 @@ export interface PubsubRelayOptions {
 /**
  * A `WsRelay` on a pub/sub connection of `@leyyo/pubsub`: every pod of the service publishes its
  * broadcasts and room messages to one channel and sends what arrives there to its own
- * connections. Delivery is at most once, like the sockets themselves.
+ * connections. Delivery is at most once, like the sockets themselves. With `WS_RELAY_KEY`
+ * (`WsRelayConfig`) every message is signed, and one without a valid signature is dropped.
  */
 export class PubsubRelay implements WsRelay {
   private readonly _options: PubsubRelayOptions;
   private _connection: PubsubBase | undefined;
   private _subscription: Subscription | undefined;
+  /** When a dropped message was warned about last. */
+  private _warnedAt = 0;
 
   /** Takes the connection and the channel. */
   constructor(options: PubsubRelayOptions = {}) {
@@ -44,7 +62,12 @@ export class PubsubRelay implements WsRelay {
     this._subscription = await connection.subscribe<WsRelayMessage>({
       channels: this.channel,
       handler: (message) => {
-        deliver(message.data);
+        const opened = hubSigning.open(this.channel, message.data, this._keys());
+        if (opened.ok) {
+          deliver(opened.data as WsRelayMessage);
+        } else {
+          this._dropped(opened.reason);
+        }
         return Promise.resolve();
       },
     });
@@ -67,7 +90,10 @@ export class PubsubRelay implements WsRelay {
         },
       );
     }
-    await this._connection.publish(this.channel, { data: message });
+    const keys = this._keys();
+    const data =
+      keys.current === undefined ? message : hubSigning.sign(this.channel, message, keys);
+    await this._connection.publish(this.channel, { data });
   }
 
   /** Unsubscribes. */
@@ -76,6 +102,34 @@ export class PubsubRelay implements WsRelay {
     this._subscription = undefined;
     this._connection = undefined;
     await subscription?.stop();
+  }
+
+  /**
+   * The keys of `WsRelayConfig`; none while the config is not loaded or without `WS_RELAY_KEY`
+   * (never `HUB_SIGNING_KEY` in its place).
+   * @throws {DeveloperError} `leyyo.core.hub.signing-key-short` for a key under 32 bytes.
+   */
+  private _keys(): HubSigningKeys {
+    if (!config.isLoaded) {
+      return {};
+    }
+    const { key, previousKey } = config.get(WsRelayConfig);
+    if (key === undefined || key === '') {
+      return {};
+    }
+    return hubSigning.keysOf({ current: key, previous: previousKey });
+  }
+
+  /** Warns about a dropped message, at most once a minute. */
+  private _dropped(reason: string): void {
+    const now = Date.now();
+    if (now - this._warnedAt >= DROP_WARN_MS) {
+      this._warnedAt = now;
+      log.warn('a relay message without a valid signature is dropped', {
+        channel: this.channel,
+        reason,
+      });
+    }
   }
 
   private _resolve(): PubsubBase {

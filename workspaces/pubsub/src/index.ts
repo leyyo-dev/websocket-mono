@@ -2,3 +2,4 @@
 import './guard.ts';
 
 export { PubsubRelay, pubsubRelay, type PubsubRelayOptions } from './pubsub-relay.ts';
+export { WsRelayConfig } from './config/relay.config.ts';

@@ -186,9 +186,10 @@ What arrives from the relay goes to browsers, so the server takes only a message
 64 levels) and `room` (text), at most `maxPayloadBytes` as JSON. Anything else (`null`, another
 publisher's message on the channel) is dropped and logged (`relay message dropped`, with the
 reason), never sent and never thrown. With a relay, `broadcast` and `toRoom` refuse a type the
-pods would drop (`leyyo.websocket.invalid-type`). The relay's messages are not signed: whoever
-may publish on the channel reaches the browsers within this shape; keep the channel's
-credentials to the service (signing is not done yet).
+pods would drop (`leyyo.websocket.invalid-type`). With `WS_RELAY_KEY` the relay's messages are signed
+(`hubSigning` of `@leyyo/core`) and one without a valid signature is dropped (2026-11-15); without
+it whoever may publish on the channel reaches the browsers within this shape, so keep the
+channel's credentials to the service.
 
 ## Lifecycle
 

@@ -1,7 +1,15 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
-import { container, DeveloperError, systemInfo, token } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  config,
+  container,
+  DeveloperError,
+  hubSigning,
+  logger,
+  systemInfo,
+  token,
+} from '@leyyo/core';
 import { pubsubs, type PubsubBase } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 import type { WsRelayMessage } from '@leyyo/websocket';
@@ -9,6 +17,9 @@ import { pubsubRelay } from '@leyyo/websocket-pubsub';
 
 afterEach(() => {
   pubsubs.$testReset();
+  config.$testReset();
+  hubSigning.$testReset();
+  logger.$testReset();
 });
 
 /** A connected memory pub/sub. */
@@ -74,5 +85,31 @@ describe('[2.1] pub/sub relay', () => {
       pubsubRelay({ pubsub: bad }).start(() => undefined),
       testMatch.error({ code: 'leyyo.websocket.pubsub.not-a-pubsub' }),
     );
+  });
+
+  test('[2.1.5] with WS_RELAY_KEY messages are signed; an unsigned or foreign one is dropped and warned about', async () => {
+    const KEY = 'w'.repeat(40);
+    config.load({ sources: [testTool.source({ WS_RELAY_KEY: KEY }, 'env')] });
+    const lines = logger.$testCapture();
+    const pubsub = await open();
+    const got: WsRelayMessage[] = [];
+    const relay = pubsubRelay({ channel: 'shop.ws-message-sent' });
+    await relay.start((m) => got.push(m));
+    await relay.publish({ type: 'all', data: { n: 1 } });
+    await pubsub.publish('shop.ws-message-sent', { data: { type: 'forged', data: {} } });
+    const foreign = hubSigning.sign(
+      'shop.ws-message-sent',
+      { type: 'foreign', data: {} },
+      { current: 'f'.repeat(40) },
+    );
+    await pubsub.publish('shop.ws-message-sent', { data: foreign });
+    await pubsub.drain();
+    testMatch.same(got, [{ type: 'all', data: { n: 1 } }]);
+    assert.equal(
+      lines.filter((l) => l.message === 'a relay message without a valid signature is dropped')
+        .length,
+      1,
+    );
+    await relay.stop();
   });
 });
