@@ -5,6 +5,7 @@ import { FQN } from '../fqn.ts';
  * What a WebSocket call knows about itself, named after the OpenTelemetry semantic conventions.
  * The connection's context writes `path` and `connectionId`; each message, in a fork of it,
  * inherits them and writes its `event`. None is propagated.
+ * @see OpenTelemetry Semantic Conventions
  */
 export interface WsCallFields {
   /** The path of the upgrade, e.g. `/orders-api/ws`. */
