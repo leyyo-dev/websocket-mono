@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { retryTool } from '@leyyo/util-retry';
 import {
   type AnyClass,
   asl,
@@ -105,10 +106,12 @@ const TYPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$/;
  */
 const RESERVED_TYPES: readonly string[] = ['error', 'ping', 'pong', 'auth'];
 
-/** The first wait before a relay that could not start is tried again, in milliseconds. */
-const RELAY_RETRY_MS = 1000;
-/** The longest wait between two tries to start the relay, in milliseconds. */
-const MAX_RELAY_RETRY_MS = 30_000;
+/**
+ * The waits before a relay that could not start is tried again: 1 s doubled up to 30 s, spread by
+ * ±20 % so the pods that lost pub/sub together do not try again together (`retryTool.delayOf` of
+ * `@leyyo/util-retry`).
+ */
+const RELAY_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 } as const;
 /** How often a message that reached only this pod is warned about at most, in milliseconds. */
 const LOCAL_WARN_MS = 60_000;
 
@@ -524,7 +527,7 @@ export class WsServer implements WsSessions {
           }),
         ).catch((e: unknown) => {
           // Never an unhandled rejection: it would end the process.
-          logger.named('leyyo.websocket.WsServer').error('websocket message failed', { error: e });
+          logger.named('leyyo.websocket.WsServer').error('websocket message failed', e);
         });
       },
       closed: () => {
@@ -547,9 +550,7 @@ export class WsServer implements WsSessions {
           }),
         ).catch((e: unknown) => {
           // Never an unhandled rejection: it would end the process.
-          logger
-            .named('leyyo.websocket.WsServer')
-            .error('websocket disconnect failed', { error: e });
+          logger.named('leyyo.websocket.WsServer').error('websocket disconnect failed', e);
         });
       },
     };
@@ -624,14 +625,14 @@ export class WsServer implements WsSessions {
       try {
         await relay?.stop();
       } catch (e) {
-        log.error('websocket relay failed to stop', { error: e });
+        log.error('websocket relay failed to stop', e);
       }
       await this._drain(deadline);
       for (const connection of [...this._connections.values()]) {
         try {
           connection.close(1001, 'going away');
         } catch (e) {
-          log.error('websocket connection failed to close', { error: e });
+          log.error('websocket connection failed to close', e);
         }
       }
       // The disconnect handlers of the connections closed above.
@@ -736,19 +737,18 @@ export class WsServer implements WsSessions {
   }
 
   /**
-   * Tries to start the relay again after a growing wait (1 s doubled up to 30 s), until it starts,
+   * Tries to start the relay again after a growing wait (1 s doubled up to 30 s, spread by ±20 %),
+   * until it starts,
    * the server closes or another provider is mounted. A `DeveloperError` ends the tries.
    */
   private _retryRelay(relay: WsRelay, e: unknown): void {
     const log = logger.named('leyyo.websocket.WsServer');
     this._relayFailures += 1;
-    const waitMs = Math.min(
-      RELAY_RETRY_MS * 2 ** Math.min(this._relayFailures - 1, 5),
-      MAX_RELAY_RETRY_MS,
-    );
+    const waitMs = retryTool.delayOf(RELAY_RETRY, this._relayFailures);
     log.warn(
       'the websocket relay could not start; broadcasts and room messages reach only this pod until it does',
-      { error: e, failures: this._relayFailures, retryInMs: waitMs },
+      e,
+      { failures: this._relayFailures, retryInMs: waitMs },
     );
     this._relayRetry = setTimeout(() => {
       this._relayRetry = undefined;
@@ -761,7 +761,7 @@ export class WsServer implements WsSessions {
         },
         (again: unknown) => {
           if (again instanceof DeveloperError) {
-            log.error('the websocket relay cannot start; it is not tried again', { error: again });
+            log.error('the websocket relay cannot start; it is not tried again', again);
             return;
           }
           this._retryRelay(relay, again);
@@ -961,7 +961,7 @@ export class WsServer implements WsSessions {
       return;
     } catch (e) {
       const log = logger.named('leyyo.websocket.WsServer');
-      log.error('websocket answer cannot be sent', { error: e });
+      log.error('websocket answer cannot be sent', e);
       const result = toErrorResult(e, asl.correlationId);
       if ('error' in answer || result.ok) {
         return;
@@ -969,7 +969,7 @@ export class WsServer implements WsSessions {
       try {
         this._deliverAnswer(connection, message, { error: result.body });
       } catch (again) {
-        log.error('websocket answer cannot be sent', { error: again });
+        log.error('websocket answer cannot be sent', again);
       }
     }
   }
@@ -1093,9 +1093,7 @@ export class WsServer implements WsSessions {
   /** Logs the errors of the server's side (5xx); the client's own mistakes are only answered. */
   private _logFailure(result: InvokeResult): void {
     if (!result.ok && result.status >= 500) {
-      logger.named('leyyo.websocket.WsServer').error('websocket handler failed', {
-        error: result.error,
-      });
+      logger.named('leyyo.websocket.WsServer').error('websocket handler failed', result.error);
     }
   }
 }

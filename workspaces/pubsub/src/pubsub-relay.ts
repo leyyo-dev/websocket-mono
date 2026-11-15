@@ -2,6 +2,7 @@ import {
   config,
   container,
   DeveloperError,
+  developerWarnings,
   hubSigning,
   logger,
   systemInfo,
@@ -33,6 +34,8 @@ export interface PubsubRelayOptions {
  * broadcasts and room messages to one channel and sends what arrives there to its own
  * connections. Delivery is at most once, like the sockets themselves. With `WS_RELAY_KEY`
  * (`WsRelayConfig`) every message is signed, and one without a valid signature is dropped.
+ * Without it the relay starts with a developer warning (`leyyo.websocket.pubsub.unsigned-relay`):
+ * whoever can publish on the channel can push messages to every browser.
  */
 export class PubsubRelay implements WsRelay {
   private readonly _options: PubsubRelayOptions;
@@ -59,6 +62,17 @@ export class PubsubRelay implements WsRelay {
    */
   async start(deliver: (message: WsRelayMessage) => void): Promise<void> {
     const connection = this._resolve();
+    if (config.isLoaded && this._keys().current === undefined) {
+      developerWarnings.warn(
+        'leyyo.websocket.pubsub.unsigned-relay',
+        'The WebSocket relay takes unsigned messages: WS_RELAY_KEY is not set',
+        {
+          channel: this.channel,
+          hint: 'Without a key every message on the relay channel reaches the browsers, also one that something other than the pods of the service published.',
+          fix: 'Set WS_RELAY_KEY to a secret of at least 32 bytes, the same on every pod of the service (WS_RELAY_PREVIOUS_KEY during a rotation).',
+        },
+      );
+    }
     this._subscription = await connection.subscribe<WsRelayMessage>({
       channels: this.channel,
       handler: (message) => {

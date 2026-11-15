@@ -198,11 +198,17 @@ describe('[4.1] relay', () => {
       testMatch.same(relay.published, []);
       // One warning per failed start, one for the messages that stayed on this pod.
       assert.equal(warned('a websocket message reached only this pod'), 1);
-      await vi.advanceTimersByTimeAsync(1000);
+      // 1 s, then 2 s, each spread by 20 % at most.
+      await vi.advanceTimersByTimeAsync(1200);
       assert.equal(relay.deliver, undefined);
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(2400);
       assert.notEqual(relay.deliver, undefined);
       assert.equal(warned('the websocket relay could not start'), 2);
+      // The error goes as the error of the line, never into its fields (log.5.5).
+      const failed = lines.filter((l) =>
+        l.message.startsWith('the websocket relay could not start'),
+      );
+      assert.ok(failed.every((l) => l.error !== undefined && l.fields?.['error'] === undefined));
       await wsServer.broadcast('all', { n: 3 });
       testMatch.same(relay.published, [{ type: 'all', data: { n: 3 } }]);
     } finally {

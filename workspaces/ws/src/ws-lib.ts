@@ -166,9 +166,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     // A frame too large or not valid, or a socket reset: the library closes the connection
     // (1009, 1002, ...) and reports it here; without a listener it would end the process.
     client.on('error', (e) => {
-      logger
-        .named('leyyo.websocket.WsLibProvider')
-        .debug('websocket connection failed', { error: e });
+      logger.named('leyyo.websocket.WsLibProvider').debug('websocket connection failed', e);
       if (client.readyState === WebSocket.OPEN) {
         client.close(1011);
       }

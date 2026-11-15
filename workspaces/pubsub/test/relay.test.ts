@@ -5,6 +5,7 @@ import {
   config,
   container,
   DeveloperError,
+  developerWarnings,
   hubSigning,
   logger,
   systemInfo,
@@ -20,6 +21,7 @@ afterEach(() => {
   config.$testReset();
   hubSigning.$testReset();
   logger.$testReset();
+  developerWarnings.$testReset();
 });
 
 /** A connected memory pub/sub. */
@@ -126,5 +128,25 @@ describe('[2.1] pub/sub relay', () => {
     await pubsub.drain();
     testMatch.same(got, [{ type: 'all', data: 1 }]);
     await relay.stop();
+  });
+});
+
+describe('[2.2] a relay without a key', () => {
+  test('[2.2.1] a relay without WS_RELAY_KEY starts with a developer warning; with the key it starts without one', async () => {
+    config.load({ sources: [testTool.source()] });
+    const lines = logger.$testCapture();
+    await open();
+    const unsigned = pubsubRelay({ channel: 'shop.ws-message-sent' });
+    await unsigned.start(() => undefined);
+    await unsigned.stop();
+    const warned = (): number => lines.filter((l) => l.message === 'developer warning').length;
+    assert.equal(warned(), 1);
+    config.$testReset();
+    developerWarnings.$testReset();
+    config.load({ sources: [testTool.source({ WS_RELAY_KEY: 'w'.repeat(40) }, 'env')] });
+    const signed = pubsubRelay({ channel: 'shop.ws-message-sent' });
+    await signed.start(() => undefined);
+    await signed.stop();
+    assert.equal(warned(), 1);
   });
 });
