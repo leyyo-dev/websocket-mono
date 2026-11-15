@@ -39,8 +39,12 @@ describe('[2.1] ws frames', () => {
 
   beforeAll(async () => {
     const http = NodeHttpProvider.create().http({ port: 0, host: '127.0.0.1' }).attach();
-    // `path` is Leyyo's; it is overridden with a warning.
-    WsLibProvider.create().wsLib({ path: '/other' }).ws({ pingIntervalMs: 50 }).attach();
+    // `path` and `clientTracking` are Leyyo's; they are overridden with a warning, so the
+    // heartbeat of [2.1.2] still finds its clients.
+    WsLibProvider.create()
+      .wsLib({ path: '/other', clientTracking: false })
+      .ws({ pingIntervalMs: 50 })
+      .attach();
     httpServer.mount({ controllers: [] });
     wsServer.mount({ controllers: [EchoSocket] });
     const address = await http.listen();

@@ -30,7 +30,15 @@ export class WsLibSetup extends WsSetup<WsLibProvider, WsLibSetupOptions> {
 }
 
 /** Options of the ws library that Leyyo owns; given ones are overridden, with a warning. */
-const OWNED = ['server', 'port', 'host', 'noServer', 'path', 'maxPayload'] as const;
+const OWNED = [
+  'server',
+  'port',
+  'host',
+  'noServer',
+  'path',
+  'maxPayload',
+  'clientTracking',
+] as const;
 
 /**
  * A frame of the client. Frames of the server have `type` and `data`, and `replyTo` when they
@@ -96,6 +104,9 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
       host: undefined,
       path: undefined,
       maxPayload: this.maxPayloadBytes,
+      // The heartbeat and the shutdown walk `clients`; without tracking it is undefined and the
+      // heartbeat's timer would end the process.
+      clientTracking: true,
     });
   }
 
