@@ -9,13 +9,10 @@ export { InvalidCredentialsMessageError } from './ws/errors/invalid-credentials-
 export { InvalidMessageError } from './ws/errors/invalid-message.error.ts';
 export { MessageNotFoundError } from './ws/errors/message-not-found.error.ts';
 export { UnauthenticatedConnectionError } from './ws/errors/unauthenticated-connection.error.ts';
+export { WsRelayUnavailableError } from './ws/errors/ws-relay-unavailable.error.ts';
+export { WsServerUnavailableError } from './ws/errors/ws-server-unavailable.error.ts';
 export { WsConfig } from './config/ws.config.ts';
-export {
-  wsMetrics,
-  type MetricFactory,
-  type WsMessageResult,
-  type WsMetrics,
-} from './ws/metrics.ts';
+export { wsMetrics, type WsMessageResult, type WsMetrics } from './ws/metrics.ts';
 export {
   handshakeOf,
   WsProvider,

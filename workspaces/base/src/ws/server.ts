@@ -22,11 +22,11 @@ import {
   type HandlerPlan,
   Injectable,
   type HandlerResult,
+  healthChecks,
   type InvokeResult,
   logger,
   OnDrain,
   OnReady,
-  packageGuard,
   pipeline,
   type PipelineSettings,
   propagation,
@@ -44,6 +44,8 @@ import { wsCall } from './ws-call.ctx.ts';
 import { InvalidCredentialsMessageError } from './errors/invalid-credentials-message.error.ts';
 import { MessageNotFoundError } from './errors/message-not-found.error.ts';
 import { UnauthenticatedConnectionError } from './errors/unauthenticated-connection.error.ts';
+import { WsRelayUnavailableError } from './errors/ws-relay-unavailable.error.ts';
+import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.ts';
 import { wsMetrics } from './metrics.ts';
 import {
   WsProvider,
@@ -587,6 +589,23 @@ export class WsServer implements WsSessions {
         throw e;
       }
       this._retryRelay(relay, e);
+    }
+  }
+
+  /**
+   * Throws when this pod cannot serve WebSocket clients fully; the health check of
+   * `WsServerHost` runs it.
+   * @throws {WsServerUnavailableError} when no provider is mounted or the server is closing.
+   * @throws {WsRelayUnavailableError} when the provider has a relay that has not started (yet):
+   * broadcasts and room messages reach only this pod meanwhile.
+   */
+  assertReady(server: string): void {
+    const ws = this._provider;
+    if (ws === undefined || this._isClosing) {
+      throw new WsServerUnavailableError({ server });
+    }
+    if (ws.relay !== undefined && this._relay !== ws.relay) {
+      throw new WsRelayUnavailableError({ server });
     }
   }
 
@@ -1240,16 +1259,22 @@ testResets.register('leyyo.websocket.server', async () => {
 
 /**
  * Puts the WebSocket server into the lifecycle: handlers are mounted when the application gets
- * ready; the connections are closed when the application drains. When the application has
- * imported `@leyyo/app-infra`, `wsMetrics` measures the connections and the messages.
+ * ready; the connections are closed when the application drains. `wsMetrics` measures the
+ * connections and the messages through `metricFactory` of `@leyyo/core`; they reach the metrics
+ * endpoint once the application plugs a metrics package into the core.
  */
 @Injectable()
 export class WsServerHost {
-  /** Attaches the metrics, mounts the handlers, starts the WebSocket server and its relay. */
+  /**
+   * Mounts the handlers, starts the WebSocket server and its relay, and registers a non-critical
+   * health check, `websocket-<name>` (the provider's name), once per process.
+   */
   @OnReady()
   async start(): Promise<void> {
-    await this._attachInfra();
-    wsServer.mount();
+    const ws = wsServer.mount();
+    if (ws !== undefined) {
+      this._registerCheck(ws.name);
+    }
     await wsServer.connectRelay();
   }
 
@@ -1259,15 +1284,18 @@ export class WsServerHost {
     await wsServer.close();
   }
 
-  /**
-   * The metrics of `wsMetrics`, when the application has imported `@leyyo/app-infra`; it is never
-   * loaded from here, so an application without it measures nothing.
-   */
-  private async _attachInfra(): Promise<void> {
-    if (!packageGuard.has('@leyyo/app-infra')) {
-      return;
+  /** The check of the server: up while it takes connections and its relay (if any) runs. */
+  private _registerCheck(server: string): void {
+    const name = `websocket-${server}`;
+    if (!healthChecks.has(name)) {
+      healthChecks.register({
+        name,
+        critical: false,
+        check: () =>
+          Promise.resolve().then(() => {
+            wsServer.assertReady(server);
+          }),
+      });
     }
-    const infra = await import('@leyyo/app-infra');
-    wsMetrics.attach(infra.metrics);
   }
 }

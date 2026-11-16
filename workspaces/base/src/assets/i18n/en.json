@@ -3,6 +3,8 @@
     "InvalidCredentialsMessageError": "The credentials cannot be taken",
     "InvalidMessageError": "The message cannot be read",
     "MessageNotFoundError": "No handler for the message {{type}}",
-    "UnauthenticatedConnectionError": "The connection has not authenticated"
+    "UnauthenticatedConnectionError": "The connection has not authenticated",
+    "WsRelayUnavailableError": "The relay of the WebSocket server {{server}} has not started",
+    "WsServerUnavailableError": "The WebSocket server {{server}} takes no connections"
   }
 }

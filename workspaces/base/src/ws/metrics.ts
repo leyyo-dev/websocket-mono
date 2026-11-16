@@ -1,36 +1,14 @@
-import { testResets } from '@leyyo/core';
-
-/** A counter of `@leyyo/app-infra`, as far as the WebSocket server uses it. */
-interface MetricCounter {
-  inc(labels: Readonly<Record<string, string>>, value?: number): void;
-}
-
-/** A gauge of `@leyyo/app-infra`, as far as the WebSocket server uses it. */
-interface MetricGauge {
-  inc(labels: Readonly<Record<string, string>>, value?: number): void;
-  dec(labels: Readonly<Record<string, string>>, value?: number): void;
-}
-
-/** The part of `metrics` of `@leyyo/app-infra` the WebSocket server needs. */
-export interface MetricFactory {
-  createCounter(config: {
-    name: string;
-    help: string;
-    labelNames: readonly string[];
-  }): MetricCounter;
-  createGauge(config: { name: string; help: string; labelNames: readonly string[] }): MetricGauge;
-}
+import { metricFactory, testResets, type MetricCounter, type MetricGauge } from '@leyyo/core';
 
 /** How the handling of a message ended. */
 export type WsMessageResult = 'ok' | 'error';
 
 /**
- * The Prometheus metrics of the WebSocket server. Nothing is measured until the host attaches
- * them, which it does only when the application has imported `@leyyo/app-infra`.
+ * The Prometheus metrics of the WebSocket server, created through `metricFactory` of `@leyyo/core`
+ * at their first use. Nothing is measured until the application plugs a metrics package into the
+ * core.
  */
 export interface WsMetrics {
-  /** Creates the metrics once; later calls do nothing. */
-  attach(factory: MetricFactory): void;
   /** A connection of the server `connection` (the provider's name) opened. */
   opened(connection: string): void;
   /** A connection of the server `connection` closed. */
@@ -40,7 +18,7 @@ export interface WsMetrics {
    * takes is counted as `unknown`.
    */
   handled(type: string, result: WsMessageResult): void;
-  /** Only for tests: forgets the metrics, so another factory can be attached. */
+  /** Only for tests: forgets the metrics, so they are created again at their next use. */
   $testReset(): void;
 }
 
@@ -48,37 +26,36 @@ class WsMetricsImpl implements WsMetrics {
   private _connections: MetricGauge | undefined;
   private _messages: MetricCounter | undefined;
 
-  attach(factory: MetricFactory): void {
-    if (this._connections !== undefined) {
-      return;
-    }
-    this._connections = factory.createGauge({
-      name: 'websocket_connections',
-      help: 'Open WebSocket connections',
-      labelNames: ['connection'],
-    });
-    this._messages = factory.createCounter({
+  opened(connection: string): void {
+    this._gauge().inc({ connection });
+  }
+
+  closed(connection: string): void {
+    this._gauge().dec({ connection });
+  }
+
+  handled(type: string, result: WsMessageResult): void {
+    this._messages ??= metricFactory.createCounter({
       name: 'websocket_messages_total',
       help: 'WebSocket messages handled, by their type and how their handling ended',
       labelNames: ['type', 'result'],
     });
-  }
-
-  opened(connection: string): void {
-    this._connections?.inc({ connection });
-  }
-
-  closed(connection: string): void {
-    this._connections?.dec({ connection });
-  }
-
-  handled(type: string, result: WsMessageResult): void {
-    this._messages?.inc({ type, result });
+    this._messages.inc({ type, result });
   }
 
   $testReset(): void {
     this._connections = undefined;
     this._messages = undefined;
+  }
+
+  /** The gauge of the open connections, created at its first use. */
+  private _gauge(): MetricGauge {
+    this._connections ??= metricFactory.createGauge({
+      name: 'websocket_connections',
+      help: 'Open WebSocket connections',
+      labelNames: ['connection'],
+    });
+    return this._connections;
   }
 }
 

@@ -6,13 +6,17 @@ import {
   logger,
   provider,
   ServiceUnavailableError,
+  testResets,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnConnect,
   WsController,
+  WsRelayUnavailableError,
   wsServer,
+  WsServerHost,
+  WsServerUnavailableError,
   type WsRelay,
   type WsRelayMessage,
 } from '@leyyo/websocket';
@@ -277,3 +281,39 @@ describe('[4.2] propagation', () => {
 });
 
 const seenTenants: (string | undefined)[] = [];
+
+describe('[4.3] health check', () => {
+  test('[4.3.1] the host registers a non-critical check once; it fails while the relay has not started and while no server runs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const infra = testTool.infra();
+      const relay = new RecordingRelay();
+      let failures = 1;
+      const start = relay.start.bind(relay);
+      relay.start = (deliver) => {
+        if (failures > 0) {
+          failures -= 1;
+          return Promise.reject(new ServiceUnavailableError({ op: 'subscribe' }));
+        }
+        return start(deliver);
+      };
+      logger.$testCapture();
+      MemoryHttpProvider.create().attach();
+      FakeWsProvider.create('live').ws({ relay }).attach();
+      const host = new WsServerHost();
+      await host.start();
+      const check = infra.checks.get('websocket-live');
+      assert.equal(check?.critical, false);
+      const signal = new AbortController().signal;
+      await assert.rejects(check.check(signal), WsRelayUnavailableError);
+      await vi.advanceTimersByTimeAsync(1200);
+      await check.check(signal);
+      await host.stop();
+      await assert.rejects(check.check(signal), WsServerUnavailableError);
+      assert.deepEqual([...infra.checks.keys()], ['websocket-live']);
+    } finally {
+      vi.useRealTimers();
+      await testResets.$testRun();
+    }
+  });
+});

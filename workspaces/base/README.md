@@ -38,7 +38,10 @@ wsServer.toRoom('orders', 'orders.changed', order);
 ```
 
 `WsServerHost` mounts the handlers when the application gets ready and closes the connections
-when it drains. Providers run the shared tests of `@leyyo/websocket/testing` (`wsSuite`).
+when it drains. It registers a non-critical health check, `websocket-<name>` (the provider's name),
+through `healthChecks` of `@leyyo/core`: it fails with `WsServerUnavailableError` while no server
+takes connections (not mounted, or closing) and with `WsRelayUnavailableError` while a relay is set
+up but has not started (broadcasts and room messages reach only this pod meanwhile). Providers run the shared tests of `@leyyo/websocket/testing` (`wsSuite`).
 
 ## Authentication
 
@@ -150,8 +153,9 @@ a handler or a metric. `error` carries the error of a message sent without askin
 
 ## Metrics
 
-When the application has imported `@leyyo/app-infra`, `WsServerHost` attaches `wsMetrics` before
-it mounts the handlers, and the server is measured on the metrics endpoint:
+`wsMetrics` measures the server through `metricFactory` of `@leyyo/core`. `@leyyo/app-infra` plugs
+into this contract when the application imports it, so the metrics show on `/infra/metrics`; the
+package never imports it:
 
 | Metric                     | Kind    | Labels           |
 | -------------------------- | ------- | ---------------- |
@@ -161,7 +165,8 @@ it mounts the handlers, and the server is measured on the metrics endpoint:
 `connection` is the name of the `ws` provider (its technology by default, e.g. `ws`), `default`
 before one is mounted. `type` is a message type of `@OnMessage`; a type no handler takes is
 counted as `unknown`, so a client never makes a label of its own. `result` is `ok` or `error`.
-Without `@leyyo/app-infra` nothing is measured.
+Without a metrics package plugged into the core (the application imports no `@leyyo/app-infra`)
+nothing is measured.
 
 ## Call endpoints
 
