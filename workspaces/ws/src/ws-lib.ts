@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
+import { callLanguage, errorTexts, logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
 import {
   handshakeOf,
@@ -218,7 +218,12 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
       frame = undefined;
     }
     if (!isFrame(frame)) {
-      send({ type: 'error', data: toErrorResult(new InvalidMessageError()).body });
+      // Refused before any handler: its text, with error texts, is in the default language.
+      send({
+        type: 'error',
+        data: toErrorResult(new InvalidMessageError()).body,
+        ...(errorTexts.source === undefined ? {} : { language: callLanguage.locale }),
+      });
       return undefined;
     }
     const { type, id, data } = frame;
@@ -229,11 +234,12 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
       type,
       data,
       answer: (answer: WsAnswer) => {
-        send(
-          'error' in answer
+        send({
+          ...('error' in answer
             ? { type: 'error', replyTo: id, data: answer.error }
-            : { type, replyTo: id, data: answer.data },
-        );
+            : { type, replyTo: id, data: answer.data }),
+          ...(answer.language === undefined ? {} : { language: answer.language }),
+        });
       },
     };
   }

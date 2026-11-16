@@ -107,8 +107,14 @@ reaches the connection.
 The caller middleware run for each message too:
 `@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
 upgrade request, so the errors of a handler come in it: the tag the language policy of leyyo/core
-accepted (`pt` by default, `pt-BR` with texts of their own once `@leyyo/i18n-locale` is attached;
-an error message carries no locale field). A type no handler takes runs the
+accepted (`pt` by default, `pt-BR` with texts of their own once `@leyyo/i18n-locale` is attached).
+An answer names the locale of its texts in `language` (`{ data, language }`, `{ error, language }`;
+a frame of the ws provider carries it next to `data`), by the rule every Leyyo transport follows
+for `Content-Language`: only when the answer carries such texts, an error whose message the error
+texts wrote (the process has error texts, the error is not a hidden `InternalError`) or data of a
+message whose middleware set a language (`callLanguage.given`); a message whose caller asked for
+nothing the service speaks gets none. An error sent unasked (a message without `id`) carries
+none. A type no handler takes runs the
 application's `ws` enrichers (`pipeline.use(...)`, or the `pipeline` of `wsServer.mount`) before
 its `MessageNotFoundError`, which then comes in the same language. Leave `@Authenticate` off `@OnDisconnect`: it runs after the client left,
 when its token may have expired.
@@ -121,8 +127,11 @@ at once is closed (1008), and one with more than `maxBufferedBytes` (4 MB) waiti
 without end. A shutdown stops taking messages, waits for the handlers still running (messages,
 then the `@OnDisconnect` handlers of the closed connections) at most `drainTimeoutMs` (10 seconds)
 in all, closes every connection with 1001 and waits at most `closeTimeoutMs` (5 seconds) for the
-close handshakes; the connections still open after it are cut. A relay that fails to stop is
-logged, and the rest still closes.
+close handshakes; the connections still open after it are cut. The relay is stopped first,
+within the same `drainTimeoutMs`: one that fails to stop is logged, one that does not stop in time
+is logged and left behind, and the rest still closes. A handler (a message, `@OnConnect` or
+`@OnDisconnect` handler) may close the server itself (`await wsServer.close()`): the close waits
+for every other handler, never for the one that called it, which waits for the close.
 
 A relay (`relay` of `.ws(...)`) is started right after the handlers are mounted. One that cannot
 start (its pub/sub connection is down) does not stop the start: it is logged and tried again with

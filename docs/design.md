@@ -72,14 +72,23 @@ no `type`) is answered with an `error` message of `InvalidMessageError`:
 
 ```jsonc
 { "type": "orders.create", "id": "7", "data": { ... } }        // client → server
-{ "type": "orders.create", "replyTo": "7", "data": { ... } }   // the answer, when `id` was given
+{ "type": "orders.create", "replyTo": "7", "data": { ... }, "language": "tr" }   // the answer, when `id` was given
 { "type": "error", "replyTo": "7", "data": { "name": "leyyo.websocket.MessageNotFoundError", "message": "...", "params": { ... } } }
 { "type": "orders.changed", "data": { ... } }                  // server → client, unasked
 ```
 
 Socket.IO carries the same three parts natively: the event name is `type`, the first argument
 `data`, the acknowledgement callback the answer. The acknowledgement gets `{ data }` or `{ error: { name, message,
-params } }`. Socket.IO carries no close codes: its clients only see that the connection closed. Errors are told apart by `name` only, the FQN of the error class (no codes).
+params } }`, with `language` when the answer names one.
+
+`language` is WebSocket's `Content-Language` (2026-11-16; before, no answer named its language),
+by the rule every Leyyo transport follows: it names the locale of the texts an answer carries
+(`callLanguage.locale`) and is given only when there are such texts: an error whose message the
+error texts wrote (the process has error texts, the error is not a hidden `InternalError`), or data
+of a message whose middleware set a language of its own (`callLanguage.given`). It is read in the
+context the texts were written in (the message's fork). An `error` frame the ws provider sends for
+a frame it cannot read names the default locale when there are error texts; an error sent unasked
+(a message without `id`) names none, as `send(type, data)` has no place for it. Socket.IO carries no close codes: its clients only see that the connection closed. Errors are told apart by `name` only, the FQN of the error class (no codes).
 
 ## Handlers
 
@@ -187,9 +196,15 @@ What arrives from the relay goes to browsers, so the server takes only a message
 publisher's message on the channel) is dropped and logged (`relay message dropped`, with the
 reason), never sent and never thrown. With a relay, `broadcast` and `toRoom` refuse a type the
 pods would drop (`leyyo.websocket.invalid-type`). With `WS_RELAY_KEY` the relay's messages are signed
-(`hubSigning` of `@leyyo/core`) and one without a valid signature is dropped (2026-11-15); without
-it whoever may publish on the channel reaches the browsers within this shape, so keep the
-channel's credentials to the service.
+(`hubSigning` of `@leyyo/core`) and one without a valid signature is dropped (2026-11-15). A relay
+without the key does not start (the user, 2026-11-16; breaking): its start fails with the
+`DeveloperError` `leyyo.websocket.pubsub.missing-relay-key`, which fails the start of the server
+(a `DeveloperError` from a relay's start is not tried again), also when the config is not loaded.
+An unsigned relay is an explicit opt-in for a single-tenant private network,
+`WS_RELAY_IS_UNSIGNED_ALLOWED=true` or `pubsubRelay({ isUnsignedAllowed: true })` (the option wins
+over the setting): it takes unsigned messages and starts with a developer warning
+(`leyyo.websocket.pubsub.unsigned-relay`), and whoever may publish on the channel then reaches the
+browsers within this shape, so keep the channel's credentials to the service.
 
 ## Lifecycle
 

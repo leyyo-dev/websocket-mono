@@ -24,6 +24,9 @@ afterEach(() => {
   developerWarnings.$testReset();
 });
 
+/** The opt-in of the tests that are not about signing: a relay without a key. */
+const UNSIGNED = { isUnsignedAllowed: true } as const;
+
 /** A connected memory pub/sub. */
 async function open(name?: string): Promise<PubsubMemory> {
   const pubsub = PubsubMemory.create(name).configure({}).attach();
@@ -36,8 +39,8 @@ describe('[2.1] pub/sub relay', () => {
     const pubsub = await open();
     const podA: WsRelayMessage[] = [];
     const podB: WsRelayMessage[] = [];
-    const relayA = pubsubRelay();
-    const relayB = pubsubRelay();
+    const relayA = pubsubRelay(UNSIGNED);
+    const relayB = pubsubRelay(UNSIGNED);
     await relayA.start((m) => podA.push(m));
     await relayB.start((m) => podB.push(m));
     await relayA.publish({ type: 'all', data: { n: 1 } });
@@ -57,7 +60,7 @@ describe('[2.1] pub/sub relay', () => {
     const events = await open('events');
     const service = (systemInfo.serviceName ?? 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-');
     assert.equal(pubsubRelay().channel, `${service}.ws-message-sent`);
-    const relay = pubsubRelay({ pubsub: 'events', channel: 'orders.ws-message-sent' });
+    const relay = pubsubRelay({ ...UNSIGNED, pubsub: 'events', channel: 'orders.ws-message-sent' });
     await relay.start(() => undefined);
     await relay.publish({ type: 'all', data: 1 });
     testMatch.same([...events.native.keys()], ['orders.ws-message-sent']);
@@ -67,7 +70,7 @@ describe('[2.1] pub/sub relay', () => {
   test('[2.1.3] publishing before start, or without a connection, is a developer error', async () => {
     await assert.rejects(pubsubRelay().publish({ type: 'all', data: 1 }), DeveloperError);
     await assert.rejects(
-      pubsubRelay({ pubsub: 'missing' }).start(() => undefined),
+      pubsubRelay({ ...UNSIGNED, pubsub: 'missing' }).start(() => undefined),
       testMatch.error({ code: 'leyyo.pubsub.not-found' }),
     );
   });
@@ -78,13 +81,13 @@ describe('[2.1] pub/sub relay', () => {
     const bad = token<PubsubBase>('test.ws.pubsub.NotAPubsub');
     container.provide(good, { useValue: events });
     container.provide(bad, { useValue: {} as PubsubBase });
-    const relay = pubsubRelay({ pubsub: good, channel: 'orders.ws-message-sent' });
+    const relay = pubsubRelay({ ...UNSIGNED, pubsub: good, channel: 'orders.ws-message-sent' });
     await relay.start(() => undefined);
     await relay.publish({ type: 'all', data: 1 });
     testMatch.same([...events.native.keys()], ['orders.ws-message-sent']);
     await relay.stop();
     await assert.rejects(
-      pubsubRelay({ pubsub: bad }).start(() => undefined),
+      pubsubRelay({ ...UNSIGNED, pubsub: bad }).start(() => undefined),
       testMatch.error({ code: 'leyyo.websocket.pubsub.not-a-pubsub' }),
     );
   });
@@ -117,7 +120,7 @@ describe('[2.1] pub/sub relay', () => {
 
   test('[2.1.6] on a pub/sub that is not open the start fails with PubsubUnavailableError, not a developer error, so the server tries it again; once open it starts', async () => {
     const pubsub = PubsubMemory.create().configure({}).attach();
-    const relay = pubsubRelay();
+    const relay = pubsubRelay(UNSIGNED);
     const failed = await relay.start(() => undefined).catch((e: unknown) => e);
     assert.ok(failed instanceof PubsubUnavailableError);
     assert.ok(!(failed instanceof DeveloperError));
@@ -132,8 +135,8 @@ describe('[2.1] pub/sub relay', () => {
 });
 
 describe('[2.2] a relay without a key', () => {
-  test('[2.2.1] a relay without WS_RELAY_KEY starts with a developer warning; with the key it starts without one', async () => {
-    config.load({ sources: [testTool.source()] });
+  test('[2.2.1] a relay without WS_RELAY_KEY allowed by WS_RELAY_IS_UNSIGNED_ALLOWED starts with a developer warning; with the key it starts without one', async () => {
+    config.load({ sources: [testTool.source({ WS_RELAY_IS_UNSIGNED_ALLOWED: 'true' }, 'env')] });
     const lines = logger.$testCapture();
     await open();
     const unsigned = pubsubRelay({ channel: 'shop.ws-message-sent' });
@@ -148,5 +151,42 @@ describe('[2.2] a relay without a key', () => {
     await signed.start(() => undefined);
     await signed.stop();
     assert.equal(warned(), 1);
+  });
+
+  test('[2.2.2] without WS_RELAY_KEY and without the opt-in the start is refused with a developer error', async () => {
+    const pubsub = await open();
+    const refused = testMatch.error({ code: 'leyyo.websocket.pubsub.missing-relay-key' });
+    // Before the config is loaded, and with a loaded config that has no key.
+    await assert.rejects(
+      pubsubRelay({ channel: 'shop.ws-message-sent' }).start(() => undefined),
+      refused,
+    );
+    config.load({ sources: [testTool.source()] });
+    const relay = pubsubRelay({ channel: 'shop.ws-message-sent' });
+    const error = await relay.start(() => undefined).catch((e: unknown) => e);
+    assert.ok(error instanceof DeveloperError);
+    assert.match(String(error.params['fix']), /WS_RELAY_KEY/);
+    assert.match(String(error.params['fix']), /WS_RELAY_IS_UNSIGNED_ALLOWED=true/);
+    // Nothing was subscribed, and the relay publishes nothing.
+    testMatch.same([...pubsub.native.keys()], []);
+    await assert.rejects(relay.publish({ type: 'all', data: 1 }), DeveloperError);
+  });
+
+  test('[2.2.3] the option isUnsignedAllowed opts in without the config and wins over WS_RELAY_IS_UNSIGNED_ALLOWED', async () => {
+    const pubsub = await open();
+    const got: WsRelayMessage[] = [];
+    const relay = pubsubRelay({ channel: 'shop.ws-message-sent', isUnsignedAllowed: true });
+    await relay.start((m) => got.push(m));
+    await pubsub.publish('shop.ws-message-sent', { data: { type: 'all', data: { n: 1 } } });
+    await pubsub.drain();
+    testMatch.same(got, [{ type: 'all', data: { n: 1 } }]);
+    await relay.stop();
+    config.load({ sources: [testTool.source({ WS_RELAY_IS_UNSIGNED_ALLOWED: 'true' }, 'env')] });
+    await assert.rejects(
+      pubsubRelay({ channel: 'shop.ws-message-sent', isUnsignedAllowed: false }).start(
+        () => undefined,
+      ),
+      testMatch.error({ code: 'leyyo.websocket.pubsub.missing-relay-key' }),
+    );
   });
 });

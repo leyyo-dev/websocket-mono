@@ -27,6 +27,13 @@ export interface PubsubRelayOptions {
    * service name from `systemInfo`.
    */
   readonly channel?: string;
+  /**
+   * Lets the relay start without `WS_RELAY_KEY` and take unsigned messages, with a developer
+   * warning (`leyyo.websocket.pubsub.unsigned-relay`); over `WS_RELAY_IS_UNSIGNED_ALLOWED`, `false`
+   * by default. Only for a single-tenant private network where nothing but the pods of the service
+   * can publish on the channel.
+   */
+  readonly isUnsignedAllowed?: boolean;
 }
 
 /**
@@ -34,8 +41,10 @@ export interface PubsubRelayOptions {
  * broadcasts and room messages to one channel and sends what arrives there to its own
  * connections. Delivery is at most once, like the sockets themselves. With `WS_RELAY_KEY`
  * (`WsRelayConfig`) every message is signed, and one without a valid signature is dropped.
- * Without it the relay starts with a developer warning (`leyyo.websocket.pubsub.unsigned-relay`):
- * whoever can publish on the channel can push messages to every browser.
+ * Without it the relay does not start (`leyyo.websocket.pubsub.missing-relay-key`): whoever can
+ * publish on the channel could push messages to every browser. `isUnsignedAllowed` (or
+ * `WS_RELAY_IS_UNSIGNED_ALLOWED=true`) opts in to an unsigned relay, which starts with a developer
+ * warning (`leyyo.websocket.pubsub.unsigned-relay`).
  */
 export class PubsubRelay implements WsRelay {
   private readonly _options: PubsubRelayOptions;
@@ -56,23 +65,16 @@ export class PubsubRelay implements WsRelay {
 
   /**
    * Subscribes to the channel; the pub/sub connection is open by then (it opens at bootstrap).
-   * @throws {DeveloperError} `leyyo.pubsub.not-found` when there is no connection of the name,
-   * `leyyo.websocket.pubsub.not-a-pubsub` for a token of something else, and the checks of
-   * `subscribe`.
+   * @throws {DeveloperError} `leyyo.websocket.pubsub.missing-relay-key` without `WS_RELAY_KEY`
+   * unless an unsigned relay is allowed, `leyyo.pubsub.not-found` when there is no connection of
+   * the name, `leyyo.websocket.pubsub.not-a-pubsub` for a token of something else, and the checks
+   * of `subscribe`.
    */
   async start(deliver: (message: WsRelayMessage) => void): Promise<void> {
-    const connection = this._resolve();
-    if (config.isLoaded && this._keys().current === undefined) {
-      developerWarnings.warn(
-        'leyyo.websocket.pubsub.unsigned-relay',
-        'The WebSocket relay takes unsigned messages: WS_RELAY_KEY is not set',
-        {
-          channel: this.channel,
-          hint: 'Without a key every message on the relay channel reaches the browsers, also one that something other than the pods of the service published.',
-          fix: 'Set WS_RELAY_KEY to a secret of at least 32 bytes, the same on every pod of the service (WS_RELAY_PREVIOUS_KEY during a rotation).',
-        },
-      );
+    if (this._keys().current === undefined) {
+      this._checkUnsigned();
     }
+    const connection = this._resolve();
     this._subscription = await connection.subscribe<WsRelayMessage>({
       channels: this.channel,
       handler: (message) => {
@@ -132,6 +134,38 @@ export class PubsubRelay implements WsRelay {
       return {};
     }
     return hubSigning.keysOf({ current: key, previous: previousKey });
+  }
+
+  /**
+   * Lets a relay without a key start only when an unsigned relay is allowed, with a developer
+   * warning then.
+   * @throws {DeveloperError} `leyyo.websocket.pubsub.missing-relay-key` otherwise.
+   */
+  private _checkUnsigned(): void {
+    const isAllowed =
+      this._options.isUnsignedAllowed ??
+      (config.isLoaded ? config.get(WsRelayConfig).isUnsignedAllowed : undefined) ??
+      false;
+    if (!isAllowed) {
+      throw new DeveloperError(
+        'leyyo.websocket.pubsub.missing-relay-key',
+        'The WebSocket relay needs WS_RELAY_KEY to sign its messages',
+        {
+          channel: this.channel,
+          hint: 'Without a key every message on the relay channel would reach the browsers, also one that something other than the pods of the service published; so a relay without a key does not start.',
+          fix: 'Set WS_RELAY_KEY to a secret of at least 32 bytes, the same on every pod of the service (WS_RELAY_PREVIOUS_KEY during a rotation). Only on a single-tenant private network where nothing but the pods can publish on the channel, opt in to an unsigned relay: WS_RELAY_IS_UNSIGNED_ALLOWED=true, or pubsubRelay({ isUnsignedAllowed: true }).',
+        },
+      );
+    }
+    developerWarnings.warn(
+      'leyyo.websocket.pubsub.unsigned-relay',
+      'The WebSocket relay takes unsigned messages: WS_RELAY_KEY is not set',
+      {
+        channel: this.channel,
+        hint: 'An unsigned relay was allowed (isUnsignedAllowed or WS_RELAY_IS_UNSIGNED_ALLOWED): every message on the relay channel reaches the browsers, also one that something other than the pods of the service published.',
+        fix: 'Set WS_RELAY_KEY to a secret of at least 32 bytes, the same on every pod of the service (WS_RELAY_PREVIOUS_KEY during a rotation), and drop the opt-in.',
+      },
+    );
   }
 
   /** Warns about a dropped message, at most once a minute. */

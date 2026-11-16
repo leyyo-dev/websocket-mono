@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { retryTool } from '@leyyo/util-retry';
 import {
   type AnyClass,
   asl,
+  callLanguage,
   AUTH_CLAIMS,
   builtin,
   CALL_REQUEST,
@@ -15,6 +17,7 @@ import {
   defineEndpoint,
   DeveloperError,
   defineHost,
+  errorTexts,
   HandlerContext,
   type HandlerPlan,
   Injectable,
@@ -348,6 +351,13 @@ export class WsServer implements WsSessions {
   private _pipeline: PipelineSettings = pipeline;
   /** The handlers running now (connect, message, disconnect); `close` waits for them. */
   private _running = new Set<Promise<unknown>>();
+  /**
+   * The handler a piece of code runs in (a marker per tracked task), so a `close` called from a
+   * handler never waits for that handler itself, which waits for the close.
+   */
+  private readonly _own = new AsyncLocalStorage<object>();
+  /** The tracked task of each marker of `_own`. */
+  private _owners = new WeakMap<object, Promise<unknown>>();
   /** Whether `close` runs: messages are dropped and new connections closed. */
   private _isClosing = false;
 
@@ -493,7 +503,7 @@ export class WsServer implements WsSessions {
       connection.ready = Promise.resolve(false);
       connection.close(1001, 'going away');
     } else {
-      connection.ready = this._track(this._connect(connection, within));
+      connection.ready = this._trackOwn(within, (own) => this._connect(connection, own));
       if (this._authTimeoutMs > 0) {
         connection.authTimer = setTimeout(() => {
           if (!connection.isAuthenticated && !connection.isClosed) {
@@ -515,8 +525,8 @@ export class WsServer implements WsSessions {
           return;
         }
         connection.inFlight += 1;
-        void this._track(
-          within(async () => {
+        void this._trackOwn(within, (own) =>
+          own(async () => {
             try {
               if (await connection.ready) {
                 await this._receive(connection, message);
@@ -541,8 +551,8 @@ export class WsServer implements WsSessions {
         for (const room of connection.rooms) {
           this._rooms.remove(room, connection);
         }
-        void this._track(
-          within(async () => {
+        void this._trackOwn(within, (own) =>
+          own(async () => {
             await connection.ready;
             for (const plan of this._disconnects) {
               this._logFailure(await plan.invoke(undefined, localOf(connection)));
@@ -609,8 +619,10 @@ export class WsServer implements WsSessions {
    * Stops the relay, stops taking messages, waits for the message handlers still running, closes
    * the open connections (1001, going away), waits for their `@OnDisconnect` handlers and stops
    * the provider. The waits share one bound, `drainTimeoutMs` of the provider (10 s by default);
-   * a handler still running after it is logged and left behind. A relay or a connection that
-   * fails to close is logged, and the rest still closes.
+   * a handler or a relay still running after it is logged and left behind. A relay or a connection that
+   * fails to close is logged, and the rest still closes. A close called from a handler (a message,
+   * connect or disconnect handler) waits for every other one, never for the handler itself, which
+   * waits for the close.
    */
   async close(): Promise<void> {
     this._isClosing = true;
@@ -622,10 +634,8 @@ export class WsServer implements WsSessions {
       clearTimeout(this._relayRetry);
       this._relayRetry = undefined;
       this._relayFailures = 0;
-      try {
-        await relay?.stop();
-      } catch (e) {
-        log.error('websocket relay failed to stop', e);
+      if (relay !== undefined) {
+        await this._stopRelay(relay, deadline);
       }
       await this._drain(deadline);
       for (const connection of [...this._connections.values()]) {
@@ -643,6 +653,41 @@ export class WsServer implements WsSessions {
     } finally {
       this._provider = undefined;
       this._isClosing = false;
+    }
+  }
+
+  /**
+   * Stops the relay within the close's bound: a relay whose stop fails is logged, one that does
+   * not stop by `deadline` is logged and left behind, so it never holds the close of the
+   * connections and the provider.
+   */
+  private async _stopRelay(relay: WsRelay, deadline: number): Promise<void> {
+    const log = logger.named('leyyo.websocket.WsServer');
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(
+        () => {
+          resolve('late');
+        },
+        Math.max(deadline - Date.now(), 0),
+      );
+      timer.unref();
+    });
+    const stopping = Promise.resolve()
+      .then(() => relay.stop())
+      .then(
+        () => 'stopped' as const,
+        (e: unknown) => {
+          log.error('websocket relay failed to stop', e);
+          return 'stopped' as const;
+        },
+      );
+    try {
+      if ((await Promise.race([stopping, late])) === 'late') {
+        log.warn('websocket relay did not stop in time; the close goes on without it');
+      }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -666,7 +711,19 @@ export class WsServer implements WsSessions {
     this._localWarnedAt = 0;
     this._pipeline = pipeline;
     this._running = new Set();
+    this._owners = new WeakMap();
     this._isClosing = false;
+  }
+
+  /**
+   * Runs `work` with a `Within` that marks the code it runs as this task's own (`_own`), and keeps
+   * the task among the running handlers until it settles.
+   */
+  private _trackOwn<T>(within: Within, work: (own: Within) => Promise<T>): Promise<T> {
+    const marker = {};
+    const task = work((fn) => within(() => this._own.run(marker, fn)));
+    this._owners.set(marker, task);
+    return this._track(task);
   }
 
   /** Keeps `task` among the running handlers until it settles. */
@@ -684,11 +741,18 @@ export class WsServer implements WsSessions {
    * running then are logged and left behind.
    */
   private async _drain(deadline: number): Promise<void> {
-    while (this._running.size > 0) {
+    // A close called from a handler never waits for that handler: it waits for the close.
+    const marker = this._own.getStore();
+    const own = marker === undefined ? undefined : this._owners.get(marker);
+    for (;;) {
+      const others = [...this._running].filter((t) => t !== own);
+      if (others.length === 0) {
+        return;
+      }
       const left = deadline - Date.now();
       if (left <= 0) {
         logger.named('leyyo.websocket.WsServer').warn('websocket handlers still running at close', {
-          running: this._running.size,
+          running: others.length,
         });
         return;
       }
@@ -698,7 +762,7 @@ export class WsServer implements WsSessions {
         timer.unref();
       });
       try {
-        await Promise.race([Promise.allSettled([...this._running]), timeout]);
+        await Promise.race([Promise.allSettled(others), timeout]);
       } finally {
         clearTimeout(timer);
       }
@@ -923,15 +987,17 @@ export class WsServer implements WsSessions {
     }
     const mounted = this._messages.get(message.type);
     let answer: WsAnswer;
+    // The language of the answer, read where its texts were written.
+    let read = readLanguage;
     if (message.type === 'auth' && this._authenticates.length > 0) {
       answer = await this._auth(connection, message.data);
     } else if (this._isAuthRequired && !connection.isAuthenticated) {
       // Before the connection authenticated: no handler, and no word of which types have one.
       const result = toErrorResult(new UnauthenticatedConnectionError(), asl.correlationId);
-      answer = result.ok ? { data: result.body } : { error: result.body };
+      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
     } else if (mounted === undefined) {
-      const result = await this._notFound(connection, message.type);
-      answer = result.ok ? { data: result.body } : { error: result.body };
+      const [result, language] = await this._notFound(connection, message.type);
+      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, language);
       // A type no handler takes comes from the client; it never becomes a label of its own.
       wsMetrics.handled('unknown', 'error');
     } else {
@@ -940,11 +1006,15 @@ export class WsServer implements WsSessions {
       // the type of a handled message as its own `event`.
       const result = await asl.fork('ws', () => {
         wsCall.set('event', message.type);
-        return mounted.plan.invoke(message.data, localOf(connection));
+        const local = localOf(connection);
+        return mounted.plan.invoke(message.data, (ctx) => {
+          local(ctx);
+          read = asl.bind(readLanguage);
+        });
       });
       this._logFailure(result);
       wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
-      answer = result.ok ? { data: result.body } : { error: result.body };
+      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
     }
     this._answer(connection, message, answer);
   }
@@ -1007,7 +1077,10 @@ export class WsServer implements WsSessions {
         new InvalidCredentialsMessageError({ allowed: allowed.join(',') }),
         asl.correlationId,
       );
-      return result.ok ? { data: result.body } : { error: result.body };
+      return withLanguage(
+        result.ok ? { data: result.body } : { error: result.body },
+        readLanguage(),
+      );
     }
     const request: CallRequest = {
       ...connection.request,
@@ -1020,13 +1093,15 @@ export class WsServer implements WsSessions {
     let claims: Readonly<Record<string, unknown>> | undefined;
     for (const plan of this._authenticates) {
       let context: HandlerContext | undefined;
+      let read = readLanguage;
       const result = await plan.invoke(undefined, (ctx) => {
         local(ctx);
         context = ctx;
+        read = asl.bind(readLanguage);
       });
       if (!result.ok) {
         this._logFailure(result);
-        return { error: result.body };
+        return withLanguage({ error: result.body }, read());
       }
       // The claims its security middleware verified (`@Authenticate` writes them).
       claims = context?.find(AUTH_CLAIMS) ?? claims;
@@ -1071,7 +1146,10 @@ export class WsServer implements WsSessions {
    * application's enrichers of `ws` ran first (`@CallerLanguage` sets the language), so it comes
    * in the connection's language like the errors of a handler. An enricher that fails is skipped.
    */
-  private _notFound(connection: Connection, type: string): Promise<HandlerResult> {
+  private _notFound(
+    connection: Connection,
+    type: string,
+  ): Promise<readonly [HandlerResult, AnswerLanguage]> {
     return asl.fork('ws', async () => {
       const ctx = new HandlerContext({
         context: 'ws',
@@ -1086,7 +1164,8 @@ export class WsServer implements WsSessions {
       for (const m of enrichers) {
         await Promise.resolve(m.def.invoke(ctx, m.options)).catch(() => undefined);
       }
-      return toErrorResult(new MessageNotFoundError({ type }), asl.correlationId);
+      const result = toErrorResult(new MessageNotFoundError({ type }), asl.correlationId);
+      return [result, readLanguage()] as const;
     });
   }
 
@@ -1096,6 +1175,33 @@ export class WsServer implements WsSessions {
       logger.named('leyyo.websocket.WsServer').error('websocket handler failed', result.error);
     }
   }
+}
+
+/** The language of a call as an answer needs it, read where its texts were written. */
+interface AnswerLanguage {
+  /** The language the call set (`callLanguage.given`); `undefined` when it set none. */
+  readonly given: string | undefined;
+  /** The locale its texts are written in (`callLanguage.locale`). */
+  readonly locale: string;
+}
+
+/** The language of the running call. */
+function readLanguage(): AnswerLanguage {
+  return { given: callLanguage.given, locale: callLanguage.locale };
+}
+
+/**
+ * An answer with the locale of its texts (`language`), by the rule every Leyyo transport follows
+ * for `Content-Language`: an error whose message the error texts wrote (the process has error
+ * texts and the error is not a hidden `InternalError`), or data of a call that set a language of
+ * its own; none otherwise.
+ */
+function withLanguage(answer: WsAnswer, call: AnswerLanguage): WsAnswer {
+  const isNamed =
+    'error' in answer
+      ? errorTexts.source !== undefined && answer.error.name !== 'InternalError'
+      : call.given !== undefined;
+  return isNamed ? { ...answer, language: call.locale } : answer;
 }
 
 /**

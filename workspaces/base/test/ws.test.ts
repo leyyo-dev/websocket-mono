@@ -190,6 +190,22 @@ class SlowSocket {
   }
 }
 
+@WsController()
+class ClosingSocket {
+  @OnMessage('server.close')
+  async close(): Promise<string> {
+    await wsServer.close();
+    steps.push('closed from handler');
+    return 'closed';
+  }
+
+  @OnDisconnect()
+  async gone(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    steps.push('disconnect done');
+  }
+}
+
 describe('[2.3] close waits for the running handlers', () => {
   afterEach(async () => {
     release();
@@ -282,6 +298,42 @@ describe('[2.3] close waits for the running handlers', () => {
     testMatch.same(socket.closes, [1001]);
     assert.equal(closed.mock.calls.length, 1);
     testMatch.same(steps, ['disconnect done']);
+  });
+
+  test('[2.3.4] a handler that closes the server never waits for itself; the other handlers are still waited for', async () => {
+    MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().ws({ drainTimeoutMs: 5_000 }).attach();
+    const closed = vi.spyOn(ws, 'close');
+    wsServer.mount({ controllers: [ClosingSocket] });
+    const socket = connect();
+    const started = Date.now();
+    const answered = new Promise<WsAnswer>((resolve) => {
+      sessions[0]?.receive({ type: 'server.close', data: undefined, answer: resolve });
+    });
+    testMatch.same(await answered, { data: 'closed' });
+    assert.ok(Date.now() - started < 2_000, String(Date.now() - started));
+    testMatch.same(socket.closes, [1001]);
+    testMatch.same(steps, ['disconnect done', 'closed from handler']);
+    assert.equal(closed.mock.calls.length, 1);
+  });
+
+  test('[2.3.5] a relay that never stops holds the close only for drainTimeoutMs', async () => {
+    const relay: WsRelay = {
+      start: () => Promise.resolve(),
+      publish: () => Promise.resolve(),
+      stop: () => new Promise<void>(() => undefined),
+    };
+    MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().ws({ relay, drainTimeoutMs: 100 }).attach();
+    const closed = vi.spyOn(ws, 'close');
+    wsServer.mount({ controllers: [SlowSocket] });
+    await wsServer.connectRelay();
+    const socket = connect();
+    const started = Date.now();
+    await wsServer.close();
+    assert.ok(Date.now() - started < 1_000, String(Date.now() - started));
+    testMatch.same(socket.closes, [1001]);
+    assert.equal(closed.mock.calls.length, 1);
   });
 });
 

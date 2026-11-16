@@ -15,10 +15,19 @@ export interface WsHandshake {
   readonly ip?: string;
 }
 
-/** What a message handler answers: its data, or its error. */
+/**
+ * What a message handler answers: its data, or its error. `language` names the locale of the
+ * texts it carries (`callLanguage.locale`), by the rule every Leyyo transport follows for
+ * `Content-Language`: an error whose message the error texts wrote (the process has error texts,
+ * the error is not a hidden `InternalError`), or data of a call that set a language of its own
+ * (`callLanguage.given`); none otherwise. Providers write it next to the answer.
+ */
 export type WsAnswer =
-  | { readonly data: unknown }
-  | { readonly error: PublicError & { readonly correlationId?: string } };
+  | { readonly data: unknown; readonly language?: string }
+  | {
+      readonly error: PublicError & { readonly correlationId?: string };
+      readonly language?: string;
+    };
 
 /** A message as the server sees it, whatever the library. */
 export interface WsInbound {

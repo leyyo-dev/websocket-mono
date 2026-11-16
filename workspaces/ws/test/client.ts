@@ -21,10 +21,14 @@ export function connect(
       type: string;
       replyTo?: string;
       data: unknown;
+      language?: string;
     };
     if (frame.replyTo !== undefined) {
+      const language = frame.language === undefined ? {} : { language: frame.language };
       waiting.get(frame.replyTo)?.(
-        frame.type === 'error' ? ({ error: frame.data } as WsAnswer) : { data: frame.data },
+        frame.type === 'error'
+          ? ({ error: frame.data, ...language } as WsAnswer)
+          : { data: frame.data, ...language },
       );
       waiting.delete(frame.replyTo);
       return;

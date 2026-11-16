@@ -305,6 +305,36 @@ export function wsSuite(
       }
     });
 
+    test(`${id(1, 15)} an answer names its language: the locale of its texts, only when it has some`, async () => {
+      const client = await open('ada', { 'accept-language': 'tr' });
+      // Data of a message whose middleware set a language.
+      testMatch.like(await client.request('orders.one', { orderId: 2 }), {
+        data: { id: 2 },
+        language: 'tr',
+      });
+      // An error without error texts carries no text of the call.
+      const plain = await client.request('orders.one', { orderId: 13 });
+      assert.equal(plain.language, undefined);
+      errorTexts.use(
+        new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
+      );
+      try {
+        testMatch.like(await client.request('orders.one', { orderId: 13 }), {
+          error: { message: 'Sipariş 13 kilitli' },
+          language: 'tr',
+        });
+      } finally {
+        errorTexts.$testReset();
+      }
+      client.close();
+      // A message whose caller asked for no language names none.
+      const other = await open('bob');
+      const answer = await other.request('orders.one', { orderId: 3 });
+      testMatch.like(answer, { data: { id: 3 } });
+      assert.equal(answer.language, undefined);
+      other.close();
+    });
+
     test(`${id(1, 11)} a ping is answered by the server: pong, or the answer asked for, with its data`, async () => {
       const client = await open('ada');
       const pong = client.next('pong');
