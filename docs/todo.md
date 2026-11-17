@@ -14,3 +14,7 @@
 - [8][low] `leyyo generate ws-controller` in leyyo/cli-mono (the `ws` kind of its "later" list).
 - [9][low] A message contract shared with front ends (`@WsApi`, like `@HttpApi`) in a types
   package.
+
+## From the notes (user, 2026-11-17)
+
+- [11][low] Make the test `[3.3.2]` stable; it fails now and then (deep audit, stage 7).
