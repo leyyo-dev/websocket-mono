@@ -18,3 +18,10 @@
 ## From the notes (user, 2026-11-17)
 
 - [11][low] Make the test `[3.3.2]` stable; it fails now and then (deep audit, stage 7).
+
+## Docs out of date (user, 2026-11-17)
+
+Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
+
+- [12][mid] `docs/design.md` writes `pubSubRelay()` once (the export is `pubsubRelay()`) and its
+  package table leaves out `@leyyo/websocket-pubsub`.

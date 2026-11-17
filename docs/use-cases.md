@@ -1,0 +1,373 @@
+# Use cases
+
+The reasons behind the features of the WebSocket server (`@leyyo/websocket` and its providers),
+written down when they were decided, so the examples, the tutorials and the getting-started guide
+can tell the story behind each API. One section per feature: the situation, what NestJS does,
+what Leyyo offers and why it is shaped this way. The design itself is in `design.md`.
+
+## WebSocket on the HTTP port, on every server provider (2026-11-06)
+
+**Situation.** A service serves REST and pushes live updates to browsers. Operations wants one
+port, one ingress rule and one TLS setup, and the team may move the service from Express to
+Fastify or to plain `node:http` later.
+
+**In NestJS.** A gateway without a port joins the HTTP server of the platform, through
+`@nestjs/platform-ws` or `@nestjs/platform-socket.io`; this works well. On a function platform
+(serverless-express on Lambda) there is no upgrade, and nothing says so before the first client
+fails to connect.
+
+**What Leyyo offers.** The `ws` area requires an `http-server` provider and takes its upgrades
+through `addUpgrade`; the node, express and fastify providers hand them on, and an upgrade of
+another path is answered with 404. On a provider that cannot upgrade (AWS, Azure, GCP, memory)
+the `ws` provider fails at start.
+
+```ts
+FastifyProvider.create().fastify({}).http({ port: 8040, contextPath: 'orders-api' }).attach();
+WsLibProvider.create().wsLib({ perMessageDeflate: false }).ws({ path: '/ws' }).attach();
+// the socket is at /orders-api/ws
+```
+
+**What it brings.**
+
+- One port, and the context path applies to the socket as to the routes.
+- Changing the HTTP provider does not touch the socket code.
+- A setup that cannot work fails at start, not at the first connection.
+
+**Why it is shaped this way.** The `ws` provider never touches the HTTP provider's `native`; it
+uses only `canUpgrade` and `addUpgrade`. That is also why uWebSockets.js is not a provider: it
+opens its own server and cannot share the port.
+
+## The same handlers on ws and on Socket.IO (2026-11-06)
+
+**Situation.** One team wants plain WebSocket frames for a mobile client; another wants Socket.IO
+for its acknowledgements. The handlers are the same business code either way.
+
+**In NestJS.** The adapter is swappable (`WsAdapter`, `IoAdapter`), but the message shape is not:
+platform-ws expects `{ event, data }`, acknowledgements exist only on Socket.IO, and rooms only on
+Socket.IO. Code that uses `client.join(...)` does not run on platform-ws.
+
+**What Leyyo offers.** One base class, `WsProvider`, shaped by neither library, and two providers:
+`WsLibProvider` (JSON text frames with `type`, `id`, `replyTo`) and `SocketIoProvider` (the event
+name is `type`, the acknowledgement is the answer). Rooms, sends and errors work on both.
+
+```ts
+SocketIoProvider.create().socketIo({ pingTimeout: 20_000 }).ws({ path: '/ws' }).attach();
+```
+
+**What it brings.**
+
+- Switching the library is one line of setup; handlers, rooms and errors stay.
+- The Leyyo options (`.ws(...)`) have one type for both providers.
+- Options of the library that Leyyo owns (`maxPayload`, `path`, `cors`, `transports`, ...) are
+  overridden with a warning at start, so the two never disagree silently.
+
+**Why it is shaped this way.** The library's own options keep their own method (`.wsLib(...)`,
+`.socketIo(...)`), because `.ws(...)` is the area's method. Socket.IO runs on its websocket
+transport only; long polling is planned (below).
+
+## Messages through the same pipeline as HTTP
+
+**Situation.** A message `orders.create` needs the same input validation, security middleware,
+output views and time limits as `POST /orders`. A team does not want a second set of rules for
+sockets.
+
+**In NestJS.** Pipes, guards, interceptors and filters work on gateways, which is good; errors must
+be `WsException` or are swallowed into a generic `Internal server error`, and the answer's shape
+is left to the team.
+
+**What Leyyo offers.** `@WsController` hosts the `ws` context and `@OnMessage(type)` is its
+endpoint; each method is compiled once with `compileHandler` of `@leyyo/core`, so `@Input`,
+`@Output`, middleware of the `ws` context and duration limits work as in HTTP. Errors go out by
+the FQN of their class, with params.
+
+```ts
+@WsController()
+export class OrderSocket {
+  @OnMessage('orders.one')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  one(input: OrderIdDto): Promise<OrderDto> { ... }
+}
+```
+
+```jsonc
+{ "type": "orders.one", "id": "7", "data": { "orderId": 13 } }
+{ "type": "error", "replyTo": "7", "data": { "name": "...OrderLockedError", "message": "...", "params": { ... } } }
+```
+
+**What it brings.**
+
+- Rules, views and PII masks written for HTTP apply to sockets unchanged.
+- An unknown type is `MessageNotFoundError`, a broken frame `InvalidMessageError`; neither closes
+  the connection.
+- Duplicate message types fail at mount (`leyyo.websocket.duplicate-message`); `error`, `ping`,
+  `pong` and `auth` are reserved.
+- Answers carry `language` when they hold texts in a language (2026-11-16), as every Leyyo
+  transport names its `Content-Language`.
+
+## Authentication after the upgrade, never in the URL (2026-11-15)
+
+**Situation.** A browser cannot set headers on a WebSocket. Teams put the token in the query
+string, where it ends up in proxy logs and browser history, or in a cookie, which opens the door
+to cross-site socket hijacking.
+
+**In NestJS.** Nothing is prescribed. A typical gateway reads a token from the handshake in
+`handleConnection` (Socket.IO's `handshake.auth` keeps it out of the URL; plain ws has no such
+place, so the query string is used), and a guard checks each message. A connection that never
+authenticates stays open.
+
+**What Leyyo offers.** The client sends a reserved `auth` message after the upgrade, and
+`@OnAuthenticate()` handlers verify it with the application's own security middleware.
+`isAuthRequired` refuses every other message until then (401, `UnauthenticatedConnectionError`)
+and sends it nothing; `authTimeoutMs` closes a connection that never authenticates (1008).
+
+```ts
+@WsController()
+export class OrderSocket {
+  @OnAuthenticate()
+  @Authenticate() // @leyyo/security; reads the auth message's headers as CALL_REQUEST
+  signedIn(_input: undefined, ctx: HandlerContext): void { ... }
+}
+
+WsLibProvider.create().ws({ path: '/ws', isAuthRequired: true, authTimeoutMs: 5_000 }).attach();
+```
+
+```jsonc
+{ "type": "auth", "id": "1", "data": { "authorization": "Bearer ..." } }
+```
+
+**What it brings.**
+
+- Credentials never travel in a URL; leyyo/caller-mono and `@leyyo/security-jwt` no longer read
+  them from the query.
+- An unauthenticated connection learns nothing: every type is answered 401, with or without a
+  handler, and no broadcast or room message reaches it.
+- A new `auth` before the token expires refreshes the credentials; `isAuthenticated` tells a first
+  sign-in from a refresh.
+- Only the headers of `credentialHeaders` (default `authorization`) are taken from the message.
+
+**Why it is shaped this way.** The base package does not depend on `@leyyo/security`; the
+application puts its middleware on the handler. Both settings are off by default
+(`WS_IS_AUTH_REQUIRED`, `WS_AUTH_TIMEOUT_MS`), because not every service authenticates its
+sockets; either one without an `@OnAuthenticate` handler fails at mount
+(`leyyo.websocket.no-authenticate`).
+
+## Connections that close when the token expires (2026-11-15)
+
+**Situation.** A user's token expires or is revoked, but the socket stays open for hours and keeps
+receiving broadcasts and room messages.
+
+**In NestJS.** A per-message guard refuses requests with an expired token, but pushes from the
+server do not pass a guard; closing the socket at expiry is code the team writes, if it remembers.
+
+**What Leyyo offers.** When the claims the `@OnAuthenticate` handlers verified carry `exp`, the
+connection is closed at that time (1008, `credentials expired`); an `auth` with new credentials
+before it moves the time. Each message's `@Authenticate` still verifies the current credentials,
+so a revoked token is refused from that message on.
+
+**What it brings.**
+
+- Pushes stop with the token; nothing reaches a user who is no longer signed in.
+- No setting to forget: it is always on.
+
+## Rooms and broadcasts across pods (2026-11-06)
+
+**Situation.** The service runs on five pods. A user's browser is connected to one of them; an
+order changes on another, and the user must see it.
+
+**In NestJS.** Socket.IO has rooms, and `@socket.io/redis-adapter` carries them across pods; that
+works well. Plain ws (platform-ws) has no rooms at all, so a team on it builds rooms and a Redis
+fan-out by hand.
+
+**What Leyyo offers.** `wsServer` sends from anywhere in the process, and with a relay its
+`broadcast` and `toRoom` reach every pod. `pubsubRelay()` of `@leyyo/websocket-pubsub` is the
+relay over `@leyyo/pubsub`, one channel per service (`<service>.ws-message-sent`), on ws and on
+Socket.IO alike.
+
+```ts
+WsLibProvider.create().ws({ path: '/ws', relay: pubsubRelay() }).attach();
+
+// in @OnConnect: connection.join(`users.${userId}`)
+await wsServer.toRoom(`users.${order.userId}`, 'orders.changed', order);
+await wsServer.broadcast('prices.changed', prices);
+```
+
+**What it brings.**
+
+- Rooms on plain WebSocket too, and the same code whether one pod or fifty run.
+- A user is reached on any pod through a room the user's connections join.
+- The broker is whichever `@leyyo/pubsub` provider the service already uses, not one more Redis.
+
+**Why it is shaped this way.** Delivery is at most once, like the sockets themselves: a message for
+sockets that are gone is not worth keeping, so a broker with persistence is not used.
+`wsServer.send(connectionId, ...)` stays on this pod, because a connection lives on one pod.
+
+## A relay that browsers can trust (2026-11-15, key required 2026-11-16)
+
+**Situation.** Whatever arrives on the relay channel goes straight to browsers. Another publisher
+on the same channel, or anyone who gets the channel's credentials, could push messages to every
+user.
+
+**In NestJS.** The Redis adapter trusts everything on its channels; protecting them is left to the
+Redis setup.
+
+**What Leyyo offers.** The relay's messages are signed with `WS_RELAY_KEY` (`hubSigning` of
+`@leyyo/core`), and a message without a valid signature is dropped. A relay without the key does
+not start (`leyyo.websocket.pubsub.missing-relay-key`); an unsigned relay is an explicit opt-in
+for a private network, with a developer warning.
+
+```ts
+pubsubRelay(); // WS_RELAY_KEY, and WS_RELAY_PREVIOUS_KEY during a rotation
+pubsubRelay({ isUnsignedAllowed: true }); // or WS_RELAY_IS_UNSIGNED_ALLOWED=true
+```
+
+**What it brings.**
+
+- Only the pods of the service can reach its browsers.
+- Every message must have the server's own shape (`type`, plain JSON `data`, `room`, at most
+  `maxPayloadBytes`); anything else is dropped and logged, never sent and never thrown.
+- Keys rotate without downtime (`WS_RELAY_PREVIOUS_KEY`).
+- With a relay, `broadcast` and `toRoom` refuse a type the pods would drop
+  (`leyyo.websocket.invalid-type`), so the mistake shows at the sender.
+
+## Limits a slow or noisy client cannot break
+
+**Situation.** One client floods the server with messages; another reads so slowly that the
+server's send buffer grows without end; a page on another site opens sockets with the user's
+cookies.
+
+**In NestJS.** Payload size is a library option (`maxPayload`, `maxHttpBufferSize`); limits on
+handlers in flight and on buffered bytes are not there, and the origin check is the Socket.IO
+`cors` option or code in `handleConnection` for plain ws.
+
+**What Leyyo offers.** The same limits on every provider, in `.ws(...)`:
+
+```ts
+WsLibProvider.create()
+  .ws({
+    path: '/ws',
+    maxPayloadBytes: 1_048_576, // larger: closed with 1009
+    maxMessagesInFlight: 32, // one more: closed with 1008
+    maxBufferedBytes: 4_194_304, // more waiting to go out: closed with 1013
+    allowedOrigins: ['https://app.acme.com'], // default: same origin only
+    pingIntervalMs: 30_000,
+  })
+  .attach();
+```
+
+**What it brings.**
+
+- A client cannot pin the event loop or the memory of a pod.
+- Browsers of other origins are refused by default, without code.
+- A dead connection is found by the heartbeat and closed.
+
+## Contexts per connection and per message
+
+**Situation.** Logs of a socket message must carry the user and a correlation id; the trace must
+link the message to the upgrade request; values set when the connection opened (the user) must be
+there in every message.
+
+**In NestJS.** The socket object is passed around; correlation ids and async local storage
+(nestjs-cls) are set up by hand per message.
+
+**What Leyyo offers.** A connection runs in a context of kind `ws`, opened at the upgrade with its
+correlation id; each message runs in a fork of it, with its own id. `@OnConnect` runs in the
+connection's context, so what it sets reaches every message. The call fields `wsCall.path`,
+`wsCall.connectionId` and `wsCall.event` are in every log line; the connection itself is in the
+handler context, `ctx.get(WS_CONNECTION)`, never in the async local storage.
+
+```ts
+@OnConnect()
+joined(_input: undefined, ctx: HandlerContext): void {
+  const connection = ctx.get(WS_CONNECTION);
+  asl.set(USER, connection.handshake.query['user']);
+  connection.join(`users.${connection.handshake.query['user']}`);
+}
+```
+
+**What it brings.**
+
+- Traces and correlation follow the upgrade's `traceparent`; W3C `baggage` sets context fields only
+  when the server trusts it (`isBaggageTrusted`).
+- No socket object leaks into services; they read the context as on every transport.
+
+## Shutdown that drains sockets
+
+**Situation.** A rolling deploy stops a pod while sockets are open and messages are in flight.
+Clients should reconnect elsewhere cleanly, and no handler should run against a database pool
+that was already closed.
+
+**In NestJS.** `enableShutdownHooks` closes the gateway's server; open connections are cut, and
+handlers still running are not awaited.
+
+**What Leyyo offers.** On drain, `WsServerHost` stops the relay, stops taking messages, waits for
+running handlers, closes every connection with 1001 (going away), waits for their `@OnDisconnect`
+handlers and the close handshakes. The waits share one bound, `drainTimeoutMs` (10 s), and the
+close handshakes `closeTimeoutMs` (5 s).
+
+**What it brings.**
+
+- Clients see 1001 and reconnect to another pod.
+- Handlers finish before later `@OnDrain` and `@OnShutdown` hooks close their resources.
+- A handler that outlives the bound is logged, not waited for forever.
+
+## Endpoints and metrics without extra code (2026-11-11)
+
+**Situation.** A platform team wants to know which socket paths and message types a service has,
+which are used, and how many connections are open.
+
+**In NestJS.** There is no list of gateway events at runtime beyond `DiscoveryService`, and
+metrics come from a community package and code per gateway.
+
+**What Leyyo offers.** `wsServer.mount` reports the path and every `@OnMessage` type on the hub
+(`callEndpointTool` of `@leyyo/core`, `area: 'websocket'`, `role: 'server'`), each marked used at
+its first connection or message. `wsMetrics` counts open connections and handled messages
+(`websocket_messages_total`, by type and result) through the core's `metricFactory`.
+
+**What it brings.**
+
+- Unused message types show up in the hub without a log search.
+- Metrics appear once a metrics package is plugged into the core; nothing to wire per gateway.
+- A type no handler takes is counted as `unknown`, so a client cannot blow up the label set.
+
+## WebSocket APIs of API Gateway (planned, todo [2])
+
+**Situation.** A service runs on AWS Lambda and still needs sockets.
+
+**In NestJS.** Nothing is built in.
+
+**What Leyyo plans.** `@leyyo/websocket-aws` on API Gateway WebSocket APIs: the connections live in
+the gateway and the function only sees messages. Not available yet; it waits for an AWS account to
+be built and tried on.
+
+## Socket.IO long polling (planned, todo [3])
+
+**Situation.** Some corporate proxies block WebSocket upgrades; Socket.IO falls back to long
+polling there.
+
+**In NestJS.** platform-socket.io supports long polling, as Socket.IO does.
+
+**What Leyyo plans.** Long polling for `SocketIoProvider`, which needs the HTTP provider to hand on
+the raw requests of the path too. Today only the websocket transport runs. Not available yet.
+
+## A message contract shared with front ends (planned, todo [9])
+
+**Situation.** The front end and the server must agree on message types and their data, as they do
+for HTTP routes.
+
+**In NestJS.** Nothing is built in; AsyncAPI generators (nestjs-asyncapi) document gateways but do
+not give the client a typed contract.
+
+**What Leyyo plans.** `@WsApi`, like `@HttpApi` of `@leyyo/common-http`: the message types and
+their DTOs in a types package that the server and the front end share; and
+`leyyo generate ws-controller` in the CLI (todo [8]). Not available yet.
+
+## At parity with NestJS
+
+Some features work about as well in Nest, natively or with a well-known package, and need no story
+of their own:
+
+- Gateways on ws and on Socket.IO on the HTTP port, with per-message pipes, validation and guards.
+- Rooms on Socket.IO, and Socket.IO across pods with `@socket.io/redis-adapter`.
+- `@OnConnect` and `@OnDisconnect` and Nest's `handleConnection` and `handleDisconnect`.
+- Heartbeats and the payload size limit, as options of the libraries.
