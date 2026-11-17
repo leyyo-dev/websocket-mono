@@ -69,12 +69,12 @@ class OrderLockedError extends ConflictError {}
 class NoUserError extends UnauthorizedError {}
 
 class OrderIdDto {
-  @Field('integer') orderId!: number;
+  @Field('leyyo.core.Integer') orderId!: number;
 }
 
 class OrderDto {
-  @Field('integer') id!: number;
-  @Field('text') user!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') user!: string;
 }
 
 @ErrorDef({ message: 'The token is not valid' })

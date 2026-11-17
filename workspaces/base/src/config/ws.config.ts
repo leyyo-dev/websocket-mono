@@ -15,6 +15,6 @@ import { FQN } from '../fqn.ts';
   validate: (values) => typeof values['authTimeoutMs'] === 'number' && values['authTimeoutMs'] >= 0,
 })
 export class WsConfig {
-  @Field('integer') authTimeoutMs = 0;
+  @Field('leyyo.core.Integer') authTimeoutMs = 0;
   @Field('boolean') isAuthRequired = false;
 }
