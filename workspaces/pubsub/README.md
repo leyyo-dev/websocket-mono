@@ -54,7 +54,7 @@ await wsServer.toRoom('users.42', 'orders.order-shipped', { orderId }); // on wh
   single-tenant private network, where nothing but the pods of the service can publish on the
   channel, opt in to an unsigned relay with `WS_RELAY_IS_UNSIGNED_ALLOWED=true` or
   `pubsubRelay({ isUnsignedAllowed: true })` (the option wins over the setting); it then takes
-  unsigned messages and starts with a developer warning (`leyyo.websocket.pubsub.unsigned-relay`).
+  unsigned messages and starts with a developer warning (`leyyo.websocket.pubsub.relay.unsigned`).
 - When the pub/sub connection is down as the server starts (an optional one), the relay cannot
   start: the start goes on, the server tries the relay again with a growing wait (1 s doubled up
   to 30 s, spread by ±20 %) until it starts, and meanwhile broadcasts and room messages reach only this pod, with a

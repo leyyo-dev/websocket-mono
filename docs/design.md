@@ -203,7 +203,7 @@ without the key does not start (the user, 2026-11-16; breaking): its start fails
 An unsigned relay is an explicit opt-in for a single-tenant private network,
 `WS_RELAY_IS_UNSIGNED_ALLOWED=true` or `pubsubRelay({ isUnsignedAllowed: true })` (the option wins
 over the setting): it takes unsigned messages and starts with a developer warning
-(`leyyo.websocket.pubsub.unsigned-relay`), and whoever may publish on the channel then reaches the
+(`leyyo.websocket.pubsub.relay.unsigned`), and whoever may publish on the channel then reaches the
 browsers within this shape, so keep the channel's credentials to the service.
 
 ## Lifecycle

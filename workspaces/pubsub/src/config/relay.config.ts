@@ -7,7 +7,7 @@ import { Config, Field, Secret } from '@leyyo/core';
  * messages to the browsers. Without it the relay does not start (`DeveloperError`
  * `leyyo.websocket.pubsub.missing-relay-key`), unless `WS_RELAY_IS_UNSIGNED_ALLOWED=true` (or the
  * option `isUnsignedAllowed`) lets it take unsigned messages, with a developer warning at start
- * (`leyyo.websocket.pubsub.unsigned-relay`): only for a single-tenant private network.
+ * (`leyyo.websocket.pubsub.relay.unsigned`): only for a single-tenant private network.
  */
 @Config('leyyo.websocket.pubsub.WsRelayConfig', { prefix: 'WS_RELAY' })
 export class WsRelayConfig {
