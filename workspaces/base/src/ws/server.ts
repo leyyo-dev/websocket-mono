@@ -59,6 +59,8 @@ import {
   type WsSocket,
 } from './provider.ts';
 
+const log = logger.named('leyyo.websocket.WsServer');
+
 /** An open connection, for handlers (`ctx.get(WS_CONNECTION)`) and for sending. */
 export interface WsConnection {
   /** Unique in the process. */
@@ -465,7 +467,7 @@ export class WsServer implements WsSessions {
     this._report(ws.library);
     ws.start(http, this._path, this);
     this._provider = ws;
-    logger.named('leyyo.websocket.WsServer').info('websocket server mounted', {
+    log.info('websocket server mounted', {
       provider: ws.label,
       path: this._path,
       types: this._messages.size,
@@ -539,7 +541,7 @@ export class WsServer implements WsSessions {
           }),
         ).catch((e: unknown) => {
           // Never an unhandled rejection: it would end the process.
-          logger.named('leyyo.websocket.WsServer').error('websocket message failed', e);
+          log.error('websocket message failed', e);
         });
       },
       closed: () => {
@@ -562,7 +564,7 @@ export class WsServer implements WsSessions {
           }),
         ).catch((e: unknown) => {
           // Never an unhandled rejection: it would end the process.
-          logger.named('leyyo.websocket.WsServer').error('websocket disconnect failed', e);
+          log.error('websocket disconnect failed', e);
         });
       },
     };
@@ -645,7 +647,6 @@ export class WsServer implements WsSessions {
    */
   async close(): Promise<void> {
     this._isClosing = true;
-    const log = logger.named('leyyo.websocket.WsServer');
     try {
       const deadline = Date.now() + (this._provider?.drainTimeoutMs ?? 10_000);
       const relay = this._relay;
@@ -681,7 +682,6 @@ export class WsServer implements WsSessions {
    * connections and the provider.
    */
   private async _stopRelay(relay: WsRelay, deadline: number): Promise<void> {
-    const log = logger.named('leyyo.websocket.WsServer');
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<'late'>((resolve) => {
       timer = setTimeout(
@@ -770,7 +770,7 @@ export class WsServer implements WsSessions {
       }
       const left = deadline - Date.now();
       if (left <= 0) {
-        logger.named('leyyo.websocket.WsServer').warn('websocket handlers still running at close', {
+        log.warn('websocket handlers still running at close', {
           running: others.length,
         });
         return;
@@ -825,7 +825,6 @@ export class WsServer implements WsSessions {
    * the server closes or another provider is mounted. A `DeveloperError` ends the tries.
    */
   private _retryRelay(relay: WsRelay, e: unknown): void {
-    const log = logger.named('leyyo.websocket.WsServer');
     this._relayFailures += 1;
     const waitMs = retryTool.delayOf(RELAY_RETRY, this._relayFailures);
     log.warn(
@@ -862,9 +861,7 @@ export class WsServer implements WsSessions {
       return;
     }
     this._localWarnedAt = now;
-    logger
-      .named('leyyo.websocket.WsServer')
-      .warn('a websocket message reached only this pod: the relay has not started', { type });
+    log.warn('a websocket message reached only this pod: the relay has not started', { type });
   }
 
   /**
@@ -917,7 +914,7 @@ export class WsServer implements WsSessions {
       typeof message === 'object' && message !== null && 'type' in message
         ? message.type
         : undefined;
-    logger.named('leyyo.websocket.WsServer').warn('relay message dropped', {
+    log.warn('relay message dropped', {
       reason,
       ...(typeof type === 'string' ? { type: type.slice(0, 64) } : {}),
     });
@@ -1049,7 +1046,6 @@ export class WsServer implements WsSessions {
       this._deliverAnswer(connection, message, answer);
       return;
     } catch (e) {
-      const log = logger.named('leyyo.websocket.WsServer');
       log.error('websocket answer cannot be sent', e);
       const result = toErrorResult(e, asl.correlationId);
       if ('error' in answer || result.ok) {
@@ -1191,7 +1187,7 @@ export class WsServer implements WsSessions {
   /** Logs the errors of the server's side (5xx); the client's own mistakes are only answered. */
   private _logFailure(result: InvokeResult): void {
     if (!result.ok && result.status >= 500) {
-      logger.named('leyyo.websocket.WsServer').error('websocket handler failed', result.error);
+      log.error('websocket handler failed', result.error);
     }
   }
 }

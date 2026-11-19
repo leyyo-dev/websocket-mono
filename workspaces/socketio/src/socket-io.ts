@@ -11,6 +11,8 @@ import {
 import { Server as Engine } from 'engine.io';
 import { Server, type ServerOptions, type Socket } from 'socket.io';
 
+const log = logger.named('leyyo.websocket.SocketIoProvider');
+
 /** Options of `.socketIo(...)`: those of the Socket.IO server. */
 export type SocketIoOptions = Partial<ServerOptions>;
 
@@ -65,11 +67,9 @@ export class SocketIoProvider extends WsProvider<Server> {
     const given = options.socketIo ?? {};
     const overridden = OWNED.filter((key) => given[key] !== undefined);
     if (overridden.length > 0) {
-      logger
-        .named('leyyo.websocket.SocketIoProvider')
-        .warn('socket.io options are overridden by the leyyo ws options', {
-          options: overridden,
-        });
+      log.warn('socket.io options are overridden by the leyyo ws options', {
+        options: overridden,
+      });
     }
     this._options = {
       ...given,

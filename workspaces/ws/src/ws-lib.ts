@@ -13,6 +13,8 @@ import {
 } from '@leyyo/websocket';
 import { WebSocket, WebSocketServer, type RawData, type ServerOptions } from 'ws';
 
+const log = logger.named('leyyo.websocket.WsLibProvider');
+
 /** Options of `.wsLib(...)`: those of the ws library's server. */
 export type WsLibOptions = ServerOptions;
 
@@ -92,9 +94,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     const given = options.wsLib ?? {};
     const overridden = OWNED.filter((key) => given[key] !== undefined);
     if (overridden.length > 0) {
-      logger
-        .named('leyyo.websocket.WsLibProvider')
-        .warn('ws options are overridden by the leyyo ws options', { options: overridden });
+      log.warn('ws options are overridden by the leyyo ws options', { options: overridden });
     }
     this.native = new WebSocketServer({
       ...given,
@@ -166,7 +166,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     // A frame too large or not valid, or a socket reset: the library closes the connection
     // (1009, 1002, ...) and reports it here; without a listener it would end the process.
     client.on('error', (e) => {
-      logger.named('leyyo.websocket.WsLibProvider').debug('websocket connection failed', e);
+      log.debug('websocket connection failed', e);
       if (client.readyState === WebSocket.OPEN) {
         client.close(1011);
       }
