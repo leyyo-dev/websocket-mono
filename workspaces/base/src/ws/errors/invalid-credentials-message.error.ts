@@ -1,5 +1,5 @@
 import { BadRequestError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../fqn.ts';
+import { FQN } from '../../namespace.ts';
 
 /** An `auth` message carries something else than the credential headers of the connection. */
 @ErrorDef({

@@ -1,5 +1,5 @@
 import { ErrorDef, UnauthorizedError } from '@leyyo/core';
-import { FQN } from '../../fqn.ts';
+import { FQN } from '../../namespace.ts';
 
 /**
  * A message of a connection that has not authenticated yet, while the server requires it

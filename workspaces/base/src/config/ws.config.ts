@@ -1,5 +1,5 @@
 import { Config, Field } from '@leyyo/core';
-import { FQN } from '../fqn.ts';
+import { FQN } from '../namespace.ts';
 
 /**
  * The authentication of WebSocket connections, from the environment; `.ws({ authTimeoutMs,

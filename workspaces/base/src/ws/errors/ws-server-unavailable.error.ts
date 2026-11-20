@@ -1,5 +1,5 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
-import { FQN } from '../../fqn.ts';
+import { FQN } from '../../namespace.ts';
 
 /**
  * The WebSocket server of this pod takes no connections: no `ws` provider is mounted, or the

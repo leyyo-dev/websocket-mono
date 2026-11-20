@@ -1,5 +1,5 @@
 import { BadRequestError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../fqn.ts';
+import { FQN } from '../../namespace.ts';
 
 /** A frame that is not a message: not JSON, or without a `type`. */
 @ErrorDef({

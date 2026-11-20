@@ -34,7 +34,7 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md`. T
 
 English, JSDoc on every export, `.ts` extensions in relative imports, `import type`, full
 strictness, no `any`, standard TC39 decorators, `@leyyo/core` imported first. FQNs come from each
-package's `src/fqn.ts` (`FQN.of('X')`, prefix `leyyo.websocket`).
+package's `src/namespace.ts` (`FQN.of('X')`, prefix `leyyo.websocket`).
 
 ## Tests
 
