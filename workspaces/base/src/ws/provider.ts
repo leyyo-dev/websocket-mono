@@ -3,6 +3,7 @@ import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyy
 import type { PublicError } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
 import { WsConfig } from '../config/ws.config.ts';
+import { originCheck } from '@leyyo/server';
 
 /** The upgrade request a connection came in with, whatever the library. */
 export interface WsHandshake {
@@ -293,22 +294,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
    * browser) may.
    */
   protected isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
-    if (origin === undefined) {
-      return true;
-    }
-    if (this._origins !== undefined) {
-      return this._origins.has(origin);
-    }
-    if (host === undefined) {
-      return false;
-    }
-    try {
-      // The Host header read with the origin's scheme, so a default port written out matches.
-      const given = new URL(origin);
-      return given.host === new URL(`${given.protocol}//${host}`).host;
-    } catch {
-      return false;
-    }
+    return originCheck.isAllowed(origin, host, this._origins);
   }
 
   /**
