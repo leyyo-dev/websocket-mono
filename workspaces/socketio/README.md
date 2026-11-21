@@ -20,6 +20,16 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 websocket
+🟩 socket-io
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/websocket-socketio
 
 Socket.IO serves the message handlers of `@leyyo/websocket`, on the port of the HTTP server.

@@ -22,6 +22,15 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 websocket
+🟩 pubsub
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/websocket-pubsub
 
 Carries the broadcasts and room messages of the Leyyo WebSocket server to every pod of the

@@ -18,6 +18,13 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 monorepo
+
+🟦 typescript
+
+🟥 x-monorepo
+
 # @leyyo/websocket-mono
 
 The WebSocket server of the Leyyo platform for Node.js: the `ws` area and its providers. The

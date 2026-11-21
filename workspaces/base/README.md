@@ -12,6 +12,15 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 websocket
+🟩 ws
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/websocket
 
 The Leyyo WebSocket server for Node.js: the `ws` area (`WsProvider`, `WsSetup`), the message

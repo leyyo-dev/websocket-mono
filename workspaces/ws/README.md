@@ -18,6 +18,16 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 websocket
+🟩 ws-lib
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/websocket-ws
 
 The ws library serves the message handlers of `@leyyo/websocket`, on the port of the HTTP server.
