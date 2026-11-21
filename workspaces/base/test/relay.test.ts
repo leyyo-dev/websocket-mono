@@ -1,6 +1,7 @@
-import { afterEach, describe, test, vi } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  config,
   defineAslRules,
   DeveloperError,
   logger,
@@ -276,6 +277,39 @@ describe('[4.2] propagation', () => {
     );
     await vi.waitFor(() => {
       testMatch.same(seenTenants, ['t-2']);
+    });
+  });
+
+  test('[4.2.2] without isBaggageTrusted, PROPAGATION_TRUSTED_KINDS with ws decides', async () => {
+    @WsController()
+    class TenantSocket {
+      @OnConnect()
+      connected(): void {
+        seenTenants.push(wsTenant.tenantId);
+      }
+    }
+    onTestFinished(() => {
+      config.$testReset();
+    });
+    seenTenants.length = 0;
+    MemoryHttpProvider.create().http({ contextPath: 'app' }).attach();
+    FakeWsProvider.create().ws({}).attach();
+    wsServer.mount({ controllers: [TenantSocket] });
+    const connect = (tenant: string) =>
+      wsServer.open(
+        { send: () => undefined, close: () => undefined },
+        { path: '/ws', query: {}, headers: { baggage: `test.ws.Tenant.tenantId=%22${tenant}%22` } },
+      );
+    config.load({ sources: [testTool.source({ PROPAGATION_TRUSTED_KINDS: 'event' }, 'env')] });
+    connect('t-3');
+    await vi.waitFor(() => {
+      testMatch.same(seenTenants, [undefined]);
+    });
+    config.$testReset();
+    config.load({ sources: [testTool.source({ PROPAGATION_TRUSTED_KINDS: 'event;ws' }, 'env')] });
+    connect('t-4');
+    await vi.waitFor(() => {
+      testMatch.same(seenTenants, [undefined, 't-4']);
     });
   });
 });

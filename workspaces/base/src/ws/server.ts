@@ -37,7 +37,6 @@ import {
   toErrorResult,
   token,
   testResets,
-  tracing,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { wsCall } from './ws-call.ctx.ts';
@@ -491,13 +490,10 @@ export class WsServer implements WsSessions {
       () => {
         // The mounted path, not the request's: Socket.IO clients add a trailing slash.
         wsCall.setAll({ path: this._path, connectionId: connection.id });
-        // The fields the client's side propagated (W3C baggage), for the whole connection, only
-        // from a trusted caller (`isBaggageTrusted`); the trace context is read either way.
-        if (this._provider?.isBaggageTrusted === true) {
-          propagation.fromHeaders(handshake.headers);
-        } else {
-          tracing.extract(handshake.headers);
-        }
+        // The trace context, and the fields the client's side propagated (W3C baggage) for the
+        // whole connection only from a trusted caller: `isBaggageTrusted` of the server when set,
+        // else `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
+        propagation.fromInbound(handshake.headers, { trusted: this._provider?.isBaggageTrusted });
         return asl.bind((fn: () => Promise<void>) => fn());
       },
       given === undefined ? {} : { correlationId: given },

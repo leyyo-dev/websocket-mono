@@ -123,8 +123,9 @@ its `MessageNotFoundError`, which then comes in the same language. Leave `@Authe
 when its token may have expired.
 
 Browsers connect only from the same origin (the upgrade's `Host`) unless `allowedOrigins` of
-`.ws(...)` lists theirs; the upgrade's W3C `baggage` header is read only with
-`isBaggageTrusted: true`; a connection with more than `maxMessagesInFlight` (32) messages running
+`.ws(...)` lists theirs; the upgrade's W3C `baggage` header is read only from a trusted caller
+(the transport's own setting wins, `isBaggageTrusted: true`; without one
+`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides, none by default); a connection with more than `maxMessagesInFlight` (32) messages running
 at once is closed (1008), and one with more than `maxBufferedBytes` (4 MB) waiting to go out
 (a client that reads slower than it is sent to) is closed (1013) instead of being buffered
 without end. A shutdown stops taking messages, waits for the handlers still running (messages,

@@ -288,7 +288,8 @@ joined(_input: undefined, ctx: HandlerContext): void {
 **What it brings.**
 
 - Traces and correlation follow the upgrade's `traceparent`; W3C `baggage` sets context fields only
-  when the server trusts it (`isBaggageTrusted`).
+  when the server trusts it: `isBaggageTrusted` when set, else `PROPAGATION_TRUSTED_KINDS` of
+  `@leyyo/core` (none by default).
 - No socket object leaks into services; they read the context as on every transport.
 
 ## Shutdown that drains sockets

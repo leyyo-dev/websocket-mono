@@ -42,20 +42,20 @@ The `ws` library's method is `.wsLib(...)`, because `.ws(...)` is the area's met
 
 Leyyo options (`.ws(...)`), the same type for every provider:
 
-| Option                | Default         | Meaning                                                                                                                                                                 |
-| --------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`                | `/ws`           | below the HTTP server's context path: `/orders-api/ws`                                                                                                                  |
-| `maxPayloadBytes`     | 1 MB            | a larger message closes the connection (1009)                                                                                                                           |
-| `allowedOrigins`      | same origin     | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way) |
-| `pingIntervalMs`      | 30 000          | heartbeat; a connection that misses one is closed                                                                                                                       |
-| `isBaggageTrusted`    | off             | whether the upgrade's W3C `baggage` header sets context fields of the connection; the trace context is read either way                                                  |
-| `maxMessagesInFlight` | 32              | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                            |
-| `maxBufferedBytes`    | 4 MB            | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                   |
-| `closeTimeoutMs`      | 5 000           | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                  |
-| `credentialHeaders`   | `authorization` | the headers an `auth` message may set                                                                                                                                   |
-| `isAuthRequired`      | off             | until the connection authenticated, every message but `auth` and `ping` is refused (401) and nothing is sent to it; `WS_IS_AUTH_REQUIRED`                               |
-| `authTimeoutMs`       | 0 (none)        | a connection that has not authenticated within it is closed (1008); `WS_AUTH_TIMEOUT_MS`                                                                                |
-| `drainTimeoutMs`      | 10 000          | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind         |
+| Option                | Default         | Meaning                                                                                                                                                                                               |
+| --------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`                | `/ws`           | below the HTTP server's context path: `/orders-api/ws`                                                                                                                                                |
+| `maxPayloadBytes`     | 1 MB            | a larger message closes the connection (1009)                                                                                                                                                         |
+| `allowedOrigins`      | same origin     | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way)                               |
+| `pingIntervalMs`      | 30 000          | heartbeat; a connection that misses one is closed                                                                                                                                                     |
+| `isBaggageTrusted`    | unset           | whether the upgrade's W3C `baggage` header sets context fields of the connection; unset, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default); the trace context is read either way |
+| `maxMessagesInFlight` | 32              | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                                                          |
+| `maxBufferedBytes`    | 4 MB            | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                                                 |
+| `closeTimeoutMs`      | 5 000           | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                                                |
+| `credentialHeaders`   | `authorization` | the headers an `auth` message may set                                                                                                                                                                 |
+| `isAuthRequired`      | off             | until the connection authenticated, every message but `auth` and `ping` is refused (401) and nothing is sent to it; `WS_IS_AUTH_REQUIRED`                                                             |
+| `authTimeoutMs`       | 0 (none)        | a connection that has not authenticated within it is closed (1008); `WS_AUTH_TIMEOUT_MS`                                                                                                              |
+| `drainTimeoutMs`      | 10 000          | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind                                       |
 
 A connection takes sends, broadcasts and room messages only once its `@OnConnect` handlers
 passed and, with `isAuthRequired`, once it authenticated; `join` of a connection that closed is

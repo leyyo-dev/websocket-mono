@@ -97,8 +97,10 @@ export interface WsOptions {
   readonly isAuthRequired?: boolean;
   /**
    * Whether the context fields of the upgrade's W3C `baggage` header are taken into the
-   * connection (`propagation.fromHeaders`); off by default, so a client outside cannot set them.
-   * Turn it on for an internal service whose callers are other services (behind the gateway).
+   * connection (`propagation.fromInbound`). The transport's own setting wins; without one
+   * `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default; connections run as
+   * `ws`), so a client outside cannot set them. Turn it on for an internal service whose callers
+   * are other services (behind the gateway).
    * The trace context (`traceparent`) is read either way.
    */
   readonly isBaggageTrusted?: boolean;
@@ -204,8 +206,11 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly credentialHeaders: readonly string[];
   /** Carries broadcasts and rooms to every pod; `undefined` keeps them on this pod. */
   readonly relay: WsRelay | undefined;
-  /** Whether the upgrade's `baggage` header is read into the connection. */
-  readonly isBaggageTrusted: boolean;
+  /**
+   * Whether the upgrade's `baggage` header is read into the connection, as the setup said;
+   * `undefined` leaves it to `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`.
+   */
+  readonly isBaggageTrusted: boolean | undefined;
   /** The messages of one connection whose handlers run at the same time. */
   readonly maxMessagesInFlight: number;
   /** The bytes one connection may have waiting to go out. */
@@ -257,7 +262,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       h.toLowerCase(),
     );
     this.relay = options.relay;
-    this.isBaggageTrusted = options.isBaggageTrusted ?? false;
+    this.isBaggageTrusted = options.isBaggageTrusted;
     this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 4_194_304;
     this.closeTimeoutMs = options.closeTimeoutMs ?? 5_000;
