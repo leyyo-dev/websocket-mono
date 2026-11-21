@@ -249,7 +249,7 @@ WsLibProvider.create()
     maxPayloadBytes: 1_048_576, // larger: closed with 1009
     maxMessagesInFlight: 32, // one more: closed with 1008
     maxBufferedBytes: 4_194_304, // more waiting to go out: closed with 1013
-    allowedOrigins: ['https://app.acme.com'], // default: same origin only
+    allowedOrigins: ['https://app.velo.example'], // default: same origin only
     pingIntervalMs: 30_000,
   })
   .attach();
