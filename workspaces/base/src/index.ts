@@ -35,7 +35,7 @@ export {
   OnMessage,
   WS_CONNECTION,
   WsController,
-  WsServer,
+  type WsServer,
   WsServerHost,
   wsServer,
   type WsConnection,

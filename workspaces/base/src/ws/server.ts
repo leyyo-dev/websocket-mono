@@ -326,7 +326,78 @@ class Connection implements WsConnection {
  * handlers once and hands the upgrades to the `ws` provider; for each connection and message it
  * opens the context, runs the handlers and sends their answers.
  */
-export class WsServer implements WsSessions {
+export interface WsServer extends WsSessions {
+  /** The message types mounted so far. */
+  readonly types: readonly string[];
+
+  /** The number of open connections of this process. */
+  readonly size: number;
+
+  /**
+   * Compiles the handlers of every controller (or of `controllers`) and starts the attached
+   * `ws` provider on the upgrades of its path. The lifecycle does it when the application gets
+   * ready.
+   * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
+   * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`,
+   * `leyyo.http.upgrade-unsupported`, and the errors of `compileHandler`.
+   */
+  mount(
+    options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
+  ): WsProvider | undefined;
+
+  /** Takes a new connection of the provider; the provider calls it. */
+  open(socket: WsSocket, handshake: WsHandshake): WsSession;
+
+  /**
+   * Starts the relay of the mounted provider, when it has one; the lifecycle does it right after
+   * `mount`. A relay that cannot start (its pub/sub connection is down) is logged and tried again
+   * in the background with a growing wait (1 s doubled up to 30 s) until it starts or the server
+   * closes; meanwhile broadcasts and room messages reach only this pod, with a warning at most once
+   * a minute.
+   * @throws {DeveloperError} When the relay is set up wrong (its `start` throws one); it is not
+   * tried again.
+   */
+  connectRelay(): Promise<void>;
+
+  /**
+   * Throws when this pod cannot serve WebSocket clients fully; the health check of
+   * `WsServerHost` runs it.
+   * @throws {WsServerUnavailableError} when no provider is mounted or the server is closing.
+   * @throws {WsRelayUnavailableError} when the provider has a relay that has not started (yet):
+   * broadcasts and room messages reach only this pod meanwhile.
+   */
+  assertReady(server: string): void;
+
+  /**
+   * Sends to one connection of this process; `false` when it is not open here, its connect
+   * handlers have not passed (yet), or it has not authenticated while the server requires it
+   * (`isAuthRequired`). A connection lives on one pod: to reach a user on any pod, send to a room
+   * the user's connections join.
+   */
+  send(connectionId: string, type: string, data: unknown): boolean;
+
+  /** Sends to every connection: of every pod through the relay, of this process without one. */
+  broadcast(type: string, data: unknown): Promise<void>;
+
+  /** Sends to the connections of a room: of every pod through the relay, of this process without one. */
+  toRoom(room: string, type: string, data: unknown): Promise<void>;
+
+  /**
+   * Stops the relay, stops taking messages, waits for the message handlers still running, closes
+   * the open connections (1001, going away), waits for their `@OnDisconnect` handlers and stops
+   * the provider. The waits share one bound, `drainTimeoutMs` of the provider (10 s by default);
+   * a handler or a relay still running after it is logged and left behind. A relay or a connection that
+   * fails to close is logged, and the rest still closes. A close called from a handler (a message,
+   * connect or disconnect handler) waits for every other one, never for the handler itself, which
+   * waits for the close.
+   */
+  close(): Promise<void>;
+
+  /** Forgets the handlers and the connections. Only for tests. */
+  $testReset(): void;
+}
+
+class WsServerImpl implements WsServer {
   private _provider: WsProvider | undefined;
   /** The full path the provider was started on, context path included. */
   private _path = '';
@@ -364,24 +435,14 @@ export class WsServer implements WsSessions {
   /** Whether `close` runs: messages are dropped and new connections closed. */
   private _isClosing = false;
 
-  /** The message types mounted so far. */
   get types(): readonly string[] {
     return [...this._messages.keys()];
   }
 
-  /** The number of open connections of this process. */
   get size(): number {
     return this._connections.size;
   }
 
-  /**
-   * Compiles the handlers of every controller (or of `controllers`) and starts the attached
-   * `ws` provider on the upgrades of its path. The lifecycle does it when the application gets
-   * ready.
-   * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
-   * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`,
-   * `leyyo.http.upgrade-unsupported`, and the errors of `compileHandler`.
-   */
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): WsProvider | undefined {
@@ -474,7 +535,6 @@ export class WsServer implements WsSessions {
     return ws;
   }
 
-  /** Takes a new connection of the provider; the provider calls it. */
   open(socket: WsSocket, handshake: WsHandshake): WsSession {
     this._observePath();
     const connection = new Connection(randomUUID(), handshake, socket, this._rooms);
@@ -566,15 +626,6 @@ export class WsServer implements WsSessions {
     };
   }
 
-  /**
-   * Starts the relay of the mounted provider, when it has one; the lifecycle does it right after
-   * `mount`. A relay that cannot start (its pub/sub connection is down) is logged and tried again
-   * in the background with a growing wait (1 s doubled up to 30 s) until it starts or the server
-   * closes; meanwhile broadcasts and room messages reach only this pod, with a warning at most once
-   * a minute.
-   * @throws {DeveloperError} When the relay is set up wrong (its `start` throws one); it is not
-   * tried again.
-   */
   async connectRelay(): Promise<void> {
     const relay = this._provider?.relay;
     if (relay === undefined || this._relay !== undefined || this._relayRetry !== undefined) {
@@ -590,13 +641,6 @@ export class WsServer implements WsSessions {
     }
   }
 
-  /**
-   * Throws when this pod cannot serve WebSocket clients fully; the health check of
-   * `WsServerHost` runs it.
-   * @throws {WsServerUnavailableError} when no provider is mounted or the server is closing.
-   * @throws {WsRelayUnavailableError} when the provider has a relay that has not started (yet):
-   * broadcasts and room messages reach only this pod meanwhile.
-   */
   assertReady(server: string): void {
     const ws = this._provider;
     if (ws === undefined || this._isClosing) {
@@ -607,12 +651,6 @@ export class WsServer implements WsSessions {
     }
   }
 
-  /**
-   * Sends to one connection of this process; `false` when it is not open here, its connect
-   * handlers have not passed (yet), or it has not authenticated while the server requires it
-   * (`isAuthRequired`). A connection lives on one pod: to reach a user on any pod, send to a room
-   * the user's connections join.
-   */
   send(connectionId: string, type: string, data: unknown): boolean {
     const connection = this._connections.get(connectionId);
     if (connection === undefined || !this._canReceive(connection)) {
@@ -622,25 +660,14 @@ export class WsServer implements WsSessions {
     return true;
   }
 
-  /** Sends to every connection: of every pod through the relay, of this process without one. */
   async broadcast(type: string, data: unknown): Promise<void> {
     await this._send({ type, data });
   }
 
-  /** Sends to the connections of a room: of every pod through the relay, of this process without one. */
   async toRoom(room: string, type: string, data: unknown): Promise<void> {
     await this._send({ room, type, data });
   }
 
-  /**
-   * Stops the relay, stops taking messages, waits for the message handlers still running, closes
-   * the open connections (1001, going away), waits for their `@OnDisconnect` handlers and stops
-   * the provider. The waits share one bound, `drainTimeoutMs` of the provider (10 s by default);
-   * a handler or a relay still running after it is logged and left behind. A relay or a connection that
-   * fails to close is logged, and the rest still closes. A close called from a handler (a message,
-   * connect or disconnect handler) waits for every other one, never for the handler itself, which
-   * waits for the close.
-   */
   async close(): Promise<void> {
     this._isClosing = true;
     try {
@@ -706,7 +733,6 @@ export class WsServer implements WsSessions {
     }
   }
 
-  /** Forgets the handlers and the connections. Only for tests. */
   $testReset(): void {
     this._provider = undefined;
     this._path = '';
@@ -1164,7 +1190,7 @@ export class WsServer implements WsSessions {
     return asl.fork('ws', async () => {
       const ctx = new HandlerContext({
         context: 'ws',
-        host: WsServer,
+        host: WsServerImpl,
         member: 'message-not-found',
         raw: undefined,
       });
@@ -1241,7 +1267,7 @@ function expiryOf(claims: Readonly<Record<string, unknown>> | undefined): number
 }
 
 /** The WebSocket side of the process. */
-export const wsServer = new WsServer();
+export const wsServer: WsServer = new WsServerImpl();
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.websocket.server', async () => {
