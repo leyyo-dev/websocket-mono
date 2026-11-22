@@ -16,6 +16,7 @@ import {
   ErrorDef,
   Field,
   Input,
+  NoInput,
   Output,
   provider,
   token,
@@ -138,6 +139,7 @@ const left: string[] = [];
 @WsController()
 class SuiteSocket {
   @OnConnect()
+  @NoInput()
   joined(_input: undefined, ctx: HandlerContext): void {
     const connection = ctx.get(WS_CONNECTION);
     const user = connection.handshake.query['user'];
@@ -151,6 +153,7 @@ class SuiteSocket {
 
   @OnAuthenticate()
   @SuiteToken()
+  @NoInput()
   authenticated(_input: undefined, ctx: HandlerContext): void {
     asl.set(SIGNED_IN, {
       token: ctx.get(CALL_REQUEST).headers['authorization'] ?? '',
@@ -177,6 +180,8 @@ class SuiteSocket {
   }
 
   @OnMessage('trace.read')
+  @NoInput()
+  @Output('Record<string, unknown>')
   trace(_input: undefined, ctx: HandlerContext): Record<string, unknown> {
     return {
       correlationId: asl.correlationId,
@@ -197,15 +202,13 @@ class SuiteSocket {
 
 const APP = 'https://app.test';
 
-/** Runs the shared tests as file `file` of the provider's tests. */
+/** Runs the shared tests (`_file`, the number of the test file, is kept for the callers). */
 export function wsSuite(
-  file: number,
+  _file: number,
   attach: (ws: WsOptions) => WsProvider,
   attachHttp: (http: HttpServerOptions) => HttpServerProvider,
   connect: SuiteConnect,
 ): void {
-  const id = (suite: number, test?: number): string =>
-    `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   let url = '';
   const open = (user: string | undefined, headers: Record<string, string> = {}) =>
     connect(user === undefined ? url : `${url}?user=${user}`, headers);
@@ -232,8 +235,8 @@ export function wsSuite(
     provider.$testClear('http-server');
   });
 
-  describe(`${id(1)} WebSocket server provider`, () => {
-    test(`${id(1, 1)} answers a message with its handler's result, input checked`, async () => {
+  describe(`WebSocket server provider`, () => {
+    test(`[websocket-t32] answers a message with its handler's result, input checked`, async () => {
       const client = await open('ada');
       testMatch.same(await client.request('orders.one', { orderId: 7 }), {
         data: { id: 7, user: 'ada' },
@@ -247,7 +250,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 2)} an unknown type is answered, or sent as an error message without an answer`, async () => {
+    test(`[websocket-t33] an unknown type is answered, or sent as an error message without an answer`, async () => {
       const client = await open('ada');
       testMatch.like(await client.request('orders.nothing', {}), {
         error: { name: 'leyyo.websocket.MessageNotFoundError', params: { type: 'orders.nothing' } },
@@ -258,7 +261,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 3)} messages run below the connection's context: its values and correlation id`, async () => {
+    test(`[websocket-t34] messages run below the connection's context: its values and correlation id`, async () => {
       const client = await open('ada', { 'correlation-id': 'corr-1' });
       const first = await client.request('trace.read', {});
       const second = await client.request('trace.read', {});
@@ -267,7 +270,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 8)} writes the call fields; the connection stays out of the async local storage`, async () => {
+    test(`[websocket-t35] writes the call fields; the connection stays out of the async local storage`, async () => {
       const client = await open('ada');
       const answer = (await client.request('trace.read', {})) as {
         data: { connectionId: string; call: Record<string, unknown>; isConnectionInAsl: boolean };
@@ -281,7 +284,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 9)} every message carries the upgrade request as CALL_REQUEST, out of the async local storage`, async () => {
+    test(`[websocket-t36] every message carries the upgrade request as CALL_REQUEST, out of the async local storage`, async () => {
       const client = await open('ada', { 'x-suite': 'yes' });
       const answer = (await client.request('trace.read', {})) as {
         data: { request: Record<string, unknown> };
@@ -290,7 +293,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 10)} an error answers in the language a middleware set for the message`, async () => {
+    test(`[websocket-t37] an error answers in the language a middleware set for the message`, async () => {
       errorTexts.use(
         new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
       );
@@ -305,7 +308,7 @@ export function wsSuite(
       }
     });
 
-    test(`${id(1, 15)} an answer names its language: the locale of its texts, only when it has some`, async () => {
+    test(`[websocket-t38] an answer names its language: the locale of its texts, only when it has some`, async () => {
       const client = await open('ada', { 'accept-language': 'tr' });
       // Data of a message whose middleware set a language.
       testMatch.like(await client.request('orders.one', { orderId: 2 }), {
@@ -335,7 +338,7 @@ export function wsSuite(
       other.close();
     });
 
-    test(`${id(1, 11)} a ping is answered by the server: pong, or the answer asked for, with its data`, async () => {
+    test(`[websocket-t39] a ping is answered by the server: pong, or the answer asked for, with its data`, async () => {
       const client = await open('ada');
       const pong = client.next('pong');
       client.emit('ping', { at: 1 });
@@ -344,7 +347,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 12)} an auth message is verified by @OnAuthenticate; its credentials replace the connection's`, async () => {
+    test(`[websocket-t40] an auth message is verified by @OnAuthenticate; its credentials replace the connection's`, async () => {
       const client = await open('ada', { authorization: 'Bearer old' });
       const read = async (): Promise<Record<string, unknown>> => {
         const answer = (await client.request('trace.read', {})) as {
@@ -394,7 +397,7 @@ export function wsSuite(
       client.close();
     });
 
-    test(`${id(1, 13)} a type without a handler answers in the language the application's middleware set`, async () => {
+    test(`[websocket-t41] a type without a handler answers in the language the application's middleware set`, async () => {
       errorTexts.use(
         new MapErrorTextSource({
           tr: { 'leyyo.websocket.MessageNotFoundError': '{{type}} mesajını alan yok' },
@@ -414,7 +417,7 @@ export function wsSuite(
       }
     });
 
-    test(`${id(1, 14)} an error answers in the locale the language policy accepted`, async () => {
+    test(`[websocket-t42] an error answers in the locale the language policy accepted`, async () => {
       errorTexts.use(
         new MapErrorTextSource({
           pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' },
@@ -443,7 +446,7 @@ export function wsSuite(
       }
     });
 
-    test(`${id(1, 4)} sends to a connection, a room and everyone; disconnect handlers run`, async () => {
+    test(`[websocket-t43] sends to a connection, a room and everyone; disconnect handlers run`, async () => {
       const ada = await open('ada');
       const bob = await open('bob');
       const toBob = bob.next('news');
@@ -467,19 +470,19 @@ export function wsSuite(
       });
     });
 
-    test(`${id(1, 5)} a failing connect handler closes the connection with 1008`, async () => {
+    test(`[websocket-t44] a failing connect handler closes the connection with 1008`, async () => {
       const client = await open(undefined);
       assert.equal(await client.closed, client.hasCloseCodes ? 1008 : undefined);
     });
 
-    test(`${id(1, 6)} refuses browsers of other origins`, async () => {
+    test(`[websocket-t45] refuses browsers of other origins`, async () => {
       await assert.rejects(open('ada', { origin: 'https://evil.test' }));
       const allowed = await open('ada', { origin: APP });
       assert.ok('data' in (await allowed.request('orders.one', { orderId: 1 })));
       allowed.close();
     });
 
-    test(`${id(1, 7)} closing the server closes the open connections with 1001`, async () => {
+    test(`[websocket-t46] closing the server closes the open connections with 1001`, async () => {
       const client = await open('ada');
       await client.request('orders.one', { orderId: 1 });
       assert.ok(wsServer.size > 0);
@@ -496,13 +499,11 @@ export function wsSuite(
  * with the provider's own client; a test file of its own, since one process holds one server.
  */
 export function wsAuthSuite(
-  file: number,
+  _file: number,
   attach: (ws: WsOptions) => WsProvider,
   attachHttp: (http: HttpServerOptions) => HttpServerProvider,
   connect: SuiteConnect,
 ): void {
-  const id = (suite: number, test?: number): string =>
-    `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   let url = '';
   const open = (user: string) => connect(`${url}?user=${user}`, {});
   const unauthenticated = { error: { name: 'leyyo.websocket.UnauthenticatedConnectionError' } };
@@ -525,8 +526,8 @@ export function wsAuthSuite(
     provider.$testClear('http-server');
   });
 
-  describe(`${id(1)} authentication by the first message`, () => {
-    test(`${id(1, 1)} before it authenticated a connection is refused every message but auth and ping`, async () => {
+  describe(`authentication by the first message`, () => {
+    test(`[websocket-t47] before it authenticated a connection is refused every message but auth and ping`, async () => {
       const client = await open('ada');
       testMatch.like(await client.request('orders.one', { orderId: 7 }), unauthenticated);
       // No word of which types have a handler.
@@ -548,7 +549,7 @@ export function wsAuthSuite(
       client.close();
     });
 
-    test(`${id(1, 2)} no send, broadcast or room message reaches a connection before it authenticated`, async () => {
+    test(`[websocket-t48] no send, broadcast or room message reaches a connection before it authenticated`, async () => {
       const client = await open('bob');
       const all = client.next('all');
       const news = client.next('news');
@@ -573,7 +574,7 @@ export function wsAuthSuite(
       client.close();
     });
 
-    test(`${id(1, 3)} the deadline closes a connection that has not authenticated (1008); one that did stays`, async () => {
+    test(`[websocket-t49] the deadline closes a connection that has not authenticated (1008); one that did stays`, async () => {
       const late = await open('cem');
       const early = await open('dia');
       testMatch.same(await early.request('auth', { authorization: 'Bearer good' }), {
@@ -589,7 +590,7 @@ export function wsAuthSuite(
       early.close();
     });
 
-    test(`${id(1, 4)} a connection is closed when its credentials expire (1008), unless it sent new ones`, async () => {
+    test(`[websocket-t50] a connection is closed when its credentials expire (1008), unless it sent new ones`, async () => {
       const expiring = await open('eda');
       const renewed = await open('fan');
       for (const client of [expiring, renewed]) {

@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, provider, testResets, type MetricLabels } from '@leyyo/core';
+import { config, Output, provider, testResets, type MetricLabels } from '@leyyo/core';
 import { testTool, type RecordingInfra } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import { OnMessage, WsController, wsMetrics, wsServer, type WsInbound } from '@leyyo/websocket';
@@ -9,6 +9,7 @@ import { FakeWsProvider } from './fake.ts';
 @WsController()
 class StockSocket {
   @OnMessage('stock.count')
+  @Output('number')
   count(): number {
     return 3;
   }
@@ -53,8 +54,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[5.1] metrics', () => {
-  test('[5.1.1] open connections are a gauge; messages are counted by type and result', async () => {
+describe('metrics', () => {
+  test('[websocket-t51] open connections are a gauge; messages are counted by type and result', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     MemoryHttpProvider.create().attach();

@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { defineAslRules, provider, type HandlerContext } from '@leyyo/core';
+import { defineAslRules, NoInput, Output, provider, type HandlerContext } from '@leyyo/core';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import {
@@ -43,6 +43,7 @@ let joined: boolean | undefined;
 @WsController()
 class GuardedSocket {
   @OnConnect()
+  @NoInput()
   async joined(_input: undefined, ctx: HandlerContext): Promise<void> {
     const connection = ctx.get(WS_CONNECTION);
     if (connection.handshake.query['user'] === 'slow') {
@@ -52,17 +53,21 @@ class GuardedSocket {
   }
 
   @OnMessage('tenant.read')
+  @Output('string | null')
   tenant(): string | null {
     return callTenant.tenantId ?? null;
   }
 
   @OnMessage('hold')
+  @Output('string')
   async hold(): Promise<string> {
     await holdGate.wait;
     return 'held';
   }
 
   @OnMessage('join.later')
+  @NoInput()
+  @Output('boolean')
   async later(_input: undefined, ctx: HandlerContext): Promise<boolean> {
     const connection = ctx.get(WS_CONNECTION);
     await joinGate.wait;
@@ -150,7 +155,7 @@ function resetUpgrade(port: number, path: string, headers: string): Promise<void
   return closed;
 }
 
-describe('[3.1] connection guards', () => {
+describe('connection guards', () => {
   let url = '';
   let port = 0;
 
@@ -160,7 +165,7 @@ describe('[3.1] connection guards', () => {
 
   afterAll(stop);
 
-  test('[3.1.1] a frame larger than the limit closes the connection (1009); the process goes on', async () => {
+  test('[websocket-t93] a frame larger than the limit closes the connection (1009); the process goes on', async () => {
     const { socket, closed } = await open(url);
     socket.send('x'.repeat(1024));
     assert.equal(await closed, 1009);
@@ -169,7 +174,7 @@ describe('[3.1] connection guards', () => {
     next.socket.close();
   });
 
-  test('[3.1.2] without allowedOrigins only a browser of the same origin connects', async () => {
+  test('[websocket-t94] without allowedOrigins only a browser of the same origin connects', async () => {
     await assert.rejects(open(url, { origin: 'https://evil.test' }));
     await assert.rejects(open(url, { origin: `http://localhost:${String(port)}` }));
     const same = await open(url, { origin: `http://127.0.0.1:${String(port)}` });
@@ -178,7 +183,7 @@ describe('[3.1] connection guards', () => {
     noBrowser.socket.close();
   });
 
-  test('[3.1.3] broadcasts and sends reach a connection only after its connect handlers passed', async () => {
+  test('[websocket-t95] broadcasts and sends reach a connection only after its connect handlers passed', async () => {
     connectGate = gateOf();
     connectEntered = gateOf();
     const client = await open(`${url}?user=slow`);
@@ -195,7 +200,7 @@ describe('[3.1] connection guards', () => {
     client.socket.close();
   });
 
-  test('[3.1.4] a connection that closed never joins a room again', async () => {
+  test('[websocket-t96] a connection that closed never joins a room again', async () => {
     joinGate = gateOf();
     joined = undefined;
     // The connections of the tests before have closed on the server too.
@@ -218,7 +223,7 @@ describe('[3.1] connection guards', () => {
     });
   });
 
-  test('[3.1.5] more messages in flight than the limit close the connection (1008)', async () => {
+  test('[websocket-t97] more messages in flight than the limit close the connection (1008)', async () => {
     holdGate = gateOf();
     const client = await open(url);
     for (let index = 0; index < 3; index += 1) {
@@ -228,13 +233,13 @@ describe('[3.1] connection guards', () => {
     holdGate.open();
   });
 
-  test("[3.1.6] the upgrade's baggage header is not read by default", async () => {
+  test("[websocket-t98] the upgrade's baggage header is not read by default", async () => {
     const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
     assert.equal(await ask(client.socket, 'tenant.read'), null);
     client.socket.close();
   });
 
-  test('[3.1.7] a refused origin that resets the connection never ends the process', async () => {
+  test('[websocket-t99] a refused origin that resets the connection never ends the process', async () => {
     for (let index = 0; index < 5; index += 1) {
       await resetUpgrade(port, '/ws', 'Origin: https://evil.test\r\n');
     }
@@ -246,7 +251,7 @@ describe('[3.1] connection guards', () => {
   });
 });
 
-describe('[3.2] trusted baggage', () => {
+describe('trusted baggage', () => {
   let url = '';
 
   beforeAll(async () => {
@@ -255,14 +260,14 @@ describe('[3.2] trusted baggage', () => {
 
   afterAll(stop);
 
-  test("[3.2.1] with isBaggageTrusted the upgrade's baggage sets the connection's fields", async () => {
+  test("[websocket-t100] with isBaggageTrusted the upgrade's baggage sets the connection's fields", async () => {
     const client = await open(url, { baggage: 'test.websocket.Tenant.tenantId=%22t-3%22' });
     assert.equal(await ask(client.socket, 'tenant.read'), 't-3');
     client.socket.close();
   });
 });
 
-describe('[3.3] slow clients and shutdown', () => {
+describe('slow clients and shutdown', () => {
   let url = '';
   let port = 0;
 
@@ -272,7 +277,7 @@ describe('[3.3] slow clients and shutdown', () => {
 
   afterAll(stop);
 
-  test('[3.3.1] a client that reads slower than it is sent to is closed (1013), not buffered without end', async () => {
+  test('[websocket-t101] a client that reads slower than it is sent to is closed (1013), not buffered without end', async () => {
     const client = await open(url);
     await vi.waitFor(() => {
       assert.equal(wsServer.size, 1);
@@ -288,7 +293,7 @@ describe('[3.3] slow clients and shutdown', () => {
   });
 
   // The last test: it closes the server.
-  test('[3.3.2] shutdown closes a connection with 1001 and cuts one that never answers it', async () => {
+  test('[websocket-t102] shutdown closes a connection with 1001 and cuts one that never answers it', async () => {
     const socket = connect(port, '127.0.0.1');
     let received = '';
     socket.setEncoding('latin1');

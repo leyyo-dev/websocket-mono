@@ -88,15 +88,15 @@ afterEach(async () => {
   provider.$testClear('http-server');
 });
 
-describe('[4.1] relay', () => {
-  test('[4.1.1] without a relay, broadcast reaches the connections of this process', async () => {
+describe('relay', () => {
+  test('[websocket-t53] without a relay, broadcast reaches the connections of this process', async () => {
     await mount(undefined);
     const sent = await connect();
     await wsServer.broadcast('all', { n: 1 });
     testMatch.same(sent, [{ type: 'all', data: { n: 1 } }]);
   });
 
-  test('[4.1.2] with a relay, broadcast and toRoom go to it and arrive when it delivers', async () => {
+  test('[websocket-t54] with a relay, broadcast and toRoom go to it and arrive when it delivers', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     const sent = await connect();
@@ -111,7 +111,7 @@ describe('[4.1] relay', () => {
     testMatch.same(sent, [{ type: 'all', data: { n: 1 } }]);
   });
 
-  test('[4.1.3] the relay is started once and stopped when the server closes', async () => {
+  test('[websocket-t55] the relay is started once and stopped when the server closes', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     const deliver = relay.deliver;
@@ -121,7 +121,7 @@ describe('[4.1] relay', () => {
     assert.equal(relay.isStopped, true);
   });
 
-  test('[4.1.4] a relayed message of another shape is dropped, never sent to the connections', async () => {
+  test('[websocket-t56] a relayed message of another shape is dropped, never sent to the connections', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     const sent = await connect();
@@ -162,7 +162,7 @@ describe('[4.1] relay', () => {
     ]);
   });
 
-  test('[4.1.5] a type the pods would refuse from the relay is refused when it is sent', async () => {
+  test('[websocket-t57] a type the pods would refuse from the relay is refused when it is sent', async () => {
     const relay = new RecordingRelay();
     await mount(relay);
     await assert.rejects(wsServer.broadcast('error', { n: 1 }), DeveloperError);
@@ -175,7 +175,7 @@ describe('[4.1] relay', () => {
     testMatch.same(relay.published, []);
   });
 
-  test('[4.1.6] a relay that cannot start lets the start go on; messages reach this pod with a warning, and it is tried again until it starts', async () => {
+  test('[websocket-t58] a relay that cannot start lets the start go on; messages reach this pod with a warning, and it is tried again until it starts', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const relay = new RecordingRelay();
@@ -221,7 +221,7 @@ describe('[4.1] relay', () => {
     }
   });
 
-  test('[4.1.7] a relay set up wrong fails the start and is not tried again; a closed server stops the tries', async () => {
+  test('[websocket-t59] a relay set up wrong fails the start and is not tried again; a closed server stops the tries', async () => {
     vi.useFakeTimers();
     try {
       const wrong = new RecordingRelay();
@@ -258,8 +258,8 @@ const wsTenant = defineAslRules<{ tenantId: string }>('test.ws.Tenant', {
   tenantId: { type: 'leyyo.core.PlainText', propagate: true },
 });
 
-describe('[4.2] propagation', () => {
-  test('[4.2.1] the baggage of the handshake is in the connection context', async () => {
+describe('propagation', () => {
+  test('[websocket-t60] the baggage of the handshake is in the connection context', async () => {
     @WsController()
     class TenantSocket {
       @OnConnect()
@@ -280,7 +280,7 @@ describe('[4.2] propagation', () => {
     });
   });
 
-  test('[4.2.2] without isBaggageTrusted, PROPAGATION_TRUSTED_KINDS with ws decides', async () => {
+  test('[websocket-t61] without isBaggageTrusted, PROPAGATION_TRUSTED_KINDS with ws decides', async () => {
     @WsController()
     class TenantSocket {
       @OnConnect()
@@ -316,8 +316,8 @@ describe('[4.2] propagation', () => {
 
 const seenTenants: (string | undefined)[] = [];
 
-describe('[4.3] health check', () => {
-  test('[4.3.1] the host registers a non-critical check once; it fails while the relay has not started and while no server runs', async () => {
+describe('health check', () => {
+  test('[websocket-t62] the host registers a non-critical check once; it fails while the relay has not started and while no server runs', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const infra = testTool.infra();

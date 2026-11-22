@@ -28,18 +28,18 @@ wsSuite(
   connect,
 );
 
-describe('[1.2] call endpoints', () => {
-  test('[1.2.1] the path is declared, and observed with the first connection', () => {
+describe('call endpoints', () => {
+  test('[websocket-t87] the path is declared, and observed with the first connection', () => {
     const endpoint = { area: 'websocket', tech: 'socket.io', role: 'server', target: '/suite/ws' };
     testMatch.same(callEndpointTool.declared, testMatch.someOf([endpoint]));
-    // The path alone; the message types are endpoints of their own ([1.2.2]).
+    // The path alone; the message types are endpoints of their own (websocket-t88).
     const of = (channel: string) =>
       sent.filter((s) => s.channel === channel && !('method' in s.data)).map((s) => s.data);
     testMatch.like(of('websocket.endpoint-declared'), [{ ...endpoint, kind: 'declared' }]);
     testMatch.like(of('websocket.endpoint-observed'), [{ ...endpoint, kind: 'observed' }]);
   });
 
-  test('[1.2.2] a message type is declared with its type in method, and observed once', () => {
+  test('[websocket-t88] a message type is declared with its type in method, and observed once', () => {
     const path = { area: 'websocket', tech: 'socket.io', role: 'server', target: '/suite/ws' };
     const endpoint = { ...path, method: 'orders.one' };
     testMatch.same(callEndpointTool.declared, testMatch.someOf([endpoint]));
@@ -57,7 +57,7 @@ describe('[1.2] call endpoints', () => {
     testMatch.like(of('websocket.endpoint-observed'), [{ ...endpoint, kind: 'observed' }]);
   });
 
-  test('[1.2.3] a type no handler takes and the types sent out are not reported', () => {
+  test('[websocket-t89] a type no handler takes and the types sent out are not reported', () => {
     const methods = callEndpointTool.declared.map((e) => e.method);
     assert.ok(!methods.includes('orders.nothing'));
     assert.ok(!methods.includes('news'));
@@ -71,8 +71,8 @@ describe('[1.2] call endpoints', () => {
   });
 });
 
-describe('[1.3] slow clients', () => {
-  test('[1.3.1] a connection with more than maxBufferedBytes waiting is disconnected, not sent to', () => {
+describe('slow clients', () => {
+  test('[websocket-t90] a connection with more than maxBufferedBytes waiting is disconnected, not sent to', () => {
     // The suite's provider is still in the area; this one is attached for the test alone.
     provider.$testClear('ws');
     const server = SocketIoProvider.create().ws({ maxBufferedBytes: 100 }).attach();

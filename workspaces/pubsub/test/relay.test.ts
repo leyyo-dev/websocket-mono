@@ -34,8 +34,8 @@ async function open(name?: string): Promise<PubsubMemory> {
   return pubsub;
 }
 
-describe('[2.1] pub/sub relay', () => {
-  test('[2.1.1] every pod gets what any pod publishes, itself included', async () => {
+describe('pub/sub relay', () => {
+  test('[websocket-t78] every pod gets what any pod publishes, itself included', async () => {
     const pubsub = await open();
     const podA: WsRelayMessage[] = [];
     const podB: WsRelayMessage[] = [];
@@ -56,7 +56,7 @@ describe('[2.1] pub/sub relay', () => {
     await relayB.stop();
   });
 
-  test('[2.1.2] the channel is the service channel or the given one; the connection by its name', async () => {
+  test('[websocket-t79] the channel is the service channel or the given one; the connection by its name', async () => {
     const events = await open('events');
     const service = (systemInfo.serviceName ?? 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-');
     assert.equal(pubsubRelay().channel, `${service}.ws-message-sent`);
@@ -67,7 +67,7 @@ describe('[2.1] pub/sub relay', () => {
     await relay.stop();
   });
 
-  test('[2.1.3] publishing before start, or without a connection, is a developer error', async () => {
+  test('[websocket-t80] publishing before start, or without a connection, is a developer error', async () => {
     await assert.rejects(pubsubRelay().publish({ type: 'all', data: 1 }), DeveloperError);
     await assert.rejects(
       pubsubRelay({ ...UNSIGNED, pubsub: 'missing' }).start(() => undefined),
@@ -75,7 +75,7 @@ describe('[2.1] pub/sub relay', () => {
     );
   });
 
-  test('[2.1.4] the connection may come through a DI token; something else is refused', async () => {
+  test('[websocket-t81] the connection may come through a DI token; something else is refused', async () => {
     const events = await open('by-token');
     const good = token<PubsubBase>('test.ws.pubsub.Events');
     const bad = token<PubsubBase>('test.ws.pubsub.NotAPubsub');
@@ -92,7 +92,7 @@ describe('[2.1] pub/sub relay', () => {
     );
   });
 
-  test('[2.1.5] with WS_RELAY_KEY messages are signed; an unsigned or foreign one is dropped and warned about', async () => {
+  test('[websocket-t82] with WS_RELAY_KEY messages are signed; an unsigned or foreign one is dropped and warned about', async () => {
     const KEY = 'w'.repeat(40);
     config.load({ sources: [testTool.source({ WS_RELAY_KEY: KEY }, 'env')] });
     const lines = logger.$testCapture();
@@ -118,7 +118,7 @@ describe('[2.1] pub/sub relay', () => {
     await relay.stop();
   });
 
-  test('[2.1.6] on a pub/sub that is not open the start fails with PubsubUnavailableError, not a developer error, so the server tries it again; once open it starts', async () => {
+  test('[websocket-t83] on a pub/sub that is not open the start fails with PubsubUnavailableError, not a developer error, so the server tries it again; once open it starts', async () => {
     const pubsub = PubsubMemory.create().configure({}).attach();
     const relay = pubsubRelay(UNSIGNED);
     const failed = await relay.start(() => undefined).catch((e: unknown) => e);
@@ -134,8 +134,8 @@ describe('[2.1] pub/sub relay', () => {
   });
 });
 
-describe('[2.2] a relay without a key', () => {
-  test('[2.2.1] a relay without WS_RELAY_KEY allowed by WS_RELAY_IS_UNSIGNED_ALLOWED starts with a developer warning; with the key it starts without one', async () => {
+describe('a relay without a key', () => {
+  test('[websocket-t84] a relay without WS_RELAY_KEY allowed by WS_RELAY_IS_UNSIGNED_ALLOWED starts with a developer warning; with the key it starts without one', async () => {
     config.load({ sources: [testTool.source({ WS_RELAY_IS_UNSIGNED_ALLOWED: 'true' }, 'env')] });
     const lines = logger.$testCapture();
     await open();
@@ -153,7 +153,7 @@ describe('[2.2] a relay without a key', () => {
     assert.equal(warned(), 1);
   });
 
-  test('[2.2.2] without WS_RELAY_KEY and without the opt-in the start is refused with a developer error', async () => {
+  test('[websocket-t85] without WS_RELAY_KEY and without the opt-in the start is refused with a developer error', async () => {
     const pubsub = await open();
     const refused = testMatch.error({ code: 'leyyo.websocket.pubsub.missing-relay-key' });
     // Before the config is loaded, and with a loaded config that has no key.
@@ -172,7 +172,7 @@ describe('[2.2] a relay without a key', () => {
     await assert.rejects(relay.publish({ type: 'all', data: 1 }), DeveloperError);
   });
 
-  test('[2.2.3] the option isUnsignedAllowed opts in without the config and wins over WS_RELAY_IS_UNSIGNED_ALLOWED', async () => {
+  test('[websocket-t86] the option isUnsignedAllowed opts in without the config and wins over WS_RELAY_IS_UNSIGNED_ALLOWED', async () => {
     const pubsub = await open();
     const got: WsRelayMessage[] = [];
     const relay = pubsubRelay({ channel: 'shop.ws-message-sent', isUnsignedAllowed: true });

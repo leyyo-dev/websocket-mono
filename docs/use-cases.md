@@ -37,6 +37,8 @@ WsLibProvider.create().wsLib({ perMessageDeflate: false }).ws({ path: '/ws' }).a
 uses only `canUpgrade` and `addUpgrade`. That is also why uWebSockets.js is not a provider: it
 opens its own server and cannot share the port.
 
+**websocket-u15**
+
 ## The same handlers on ws and on Socket.IO (2026-11-06)
 
 **Situation.** One team wants plain WebSocket frames for a mobile client; another wants Socket.IO
@@ -64,6 +66,8 @@ SocketIoProvider.create().socketIo({ pingTimeout: 20_000 }).ws({ path: '/ws' }).
 **Why it is shaped this way.** The library's own options keep their own method (`.wsLib(...)`,
 `.socketIo(...)`), because `.ws(...)` is the area's method. Socket.IO runs on its websocket
 transport only; long polling is planned (below).
+
+**websocket-u16**
 
 ## Messages through the same pipeline as HTTP
 
@@ -104,6 +108,8 @@ export class OrderSocket {
   `pong` and `auth` are reserved.
 - Answers carry `language` when they hold texts in a language (2026-11-16), as every Leyyo
   transport names its `Content-Language`.
+
+**websocket-u17**
 
 ## Authentication after the upgrade, never in the URL (2026-11-15)
 
@@ -152,6 +158,8 @@ application puts its middleware on the handler. Both settings are off by default
 sockets; either one without an `@OnAuthenticate` handler fails at mount
 (`leyyo.websocket.no-authenticate`).
 
+**websocket-u18**
+
 ## Connections that close when the token expires (2026-11-15)
 
 **Situation.** A user's token expires or is revoked, but the socket stays open for hours and keeps
@@ -169,6 +177,8 @@ so a revoked token is refused from that message on.
 
 - Pushes stop with the token; nothing reaches a user who is no longer signed in.
 - No setting to forget: it is always on.
+
+**websocket-u19**
 
 ## Rooms and broadcasts across pods (2026-11-06)
 
@@ -202,6 +212,8 @@ await wsServer.broadcast('prices.changed', prices);
 sockets that are gone is not worth keeping, so a broker with persistence is not used.
 `wsServer.send(connectionId, ...)` stays on this pod, because a connection lives on one pod.
 
+**websocket-u20**
+
 ## A relay that browsers can trust (2026-11-15, key required 2026-11-16)
 
 **Situation.** Whatever arrives on the relay channel goes straight to browsers. Another publisher
@@ -229,6 +241,8 @@ pubsubRelay({ isUnsignedAllowed: true }); // or WS_RELAY_IS_UNSIGNED_ALLOWED=tru
 - Keys rotate without downtime (`WS_RELAY_PREVIOUS_KEY`).
 - With a relay, `broadcast` and `toRoom` refuse a type the pods would drop
   (`leyyo.websocket.invalid-type`), so the mistake shows at the sender.
+
+**websocket-u21**
 
 ## Limits a slow or noisy client cannot break
 
@@ -261,6 +275,8 @@ WsLibProvider.create()
 - Browsers of other origins are refused by default, without code.
 - A dead connection is found by the heartbeat and closed.
 
+**websocket-u22**
+
 ## Contexts per connection and per message
 
 **Situation.** Logs of a socket message must carry the user and a correlation id; the trace must
@@ -292,6 +308,8 @@ joined(_input: undefined, ctx: HandlerContext): void {
   `@leyyo/core` (none by default).
 - No socket object leaks into services; they read the context as on every transport.
 
+**websocket-u23**
+
 ## Shutdown that drains sockets
 
 **Situation.** A rolling deploy stops a pod while sockets are open and messages are in flight.
@@ -312,6 +330,8 @@ close handshakes `closeTimeoutMs` (5 s).
 - Handlers finish before later `@OnDrain` and `@OnShutdown` hooks close their resources.
 - A handler that outlives the bound is logged, not waited for forever.
 
+**websocket-u24**
+
 ## Endpoints and metrics without extra code (2026-11-11)
 
 **Situation.** A platform team wants to know which socket paths and message types a service has,
@@ -331,6 +351,8 @@ its first connection or message. `wsMetrics` counts open connections and handled
 - Metrics appear once a metrics package is plugged into the core; nothing to wire per gateway.
 - A type no handler takes is counted as `unknown`, so a client cannot blow up the label set.
 
+**websocket-u25**
+
 ## WebSocket APIs of API Gateway (planned, todo [2])
 
 **Situation.** A service runs on AWS Lambda and still needs sockets.
@@ -341,6 +363,8 @@ its first connection or message. `wsMetrics` counts open connections and handled
 the gateway and the function only sees messages. Not available yet; it waits for an AWS account to
 be built and tried on.
 
+**websocket-u26**
+
 ## Socket.IO long polling (planned, todo [3])
 
 **Situation.** Some corporate proxies block WebSocket upgrades; Socket.IO falls back to long
@@ -350,6 +374,8 @@ polling there.
 
 **What Leyyo plans.** Long polling for `SocketIoProvider`, which needs the HTTP provider to hand on
 the raw requests of the path too. Today only the websocket transport runs. Not available yet.
+
+**websocket-u27**
 
 ## A message contract shared with front ends (planned, todo [9])
 
@@ -363,6 +389,8 @@ not give the client a typed contract.
 their DTOs in a types package that the server and the front end share; and
 `leyyo generate ws-controller` in the CLI (todo [8]). Not available yet.
 
+**websocket-u28**
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story
@@ -372,3 +400,5 @@ of their own:
 - Rooms on Socket.IO, and Socket.IO across pods with `@socket.io/redis-adapter`.
 - `@OnConnect` and `@OnDisconnect` and Nest's `handleConnection` and `handleDisconnect`.
 - Heartbeats and the payload size limit, as options of the libraries.
+
+**websocket-u29**

@@ -28,18 +28,18 @@ wsSuite(
   connect,
 );
 
-describe('[1.2] call endpoints', () => {
-  test('[1.2.1] the path is declared, and observed with the first connection', () => {
+describe('call endpoints', () => {
+  test('[websocket-t103] the path is declared, and observed with the first connection', () => {
     const endpoint = { area: 'websocket', tech: 'ws', role: 'server', target: '/suite/ws' };
     testMatch.same(callEndpointTool.declared, testMatch.someOf([endpoint]));
-    // The path alone; the message types are endpoints of their own ([1.2.2]).
+    // The path alone; the message types are endpoints of their own (websocket-t104).
     const of = (channel: string) =>
       sent.filter((s) => s.channel === channel && !('method' in s.data)).map((s) => s.data);
     testMatch.like(of('websocket.endpoint-declared'), [{ ...endpoint, kind: 'declared' }]);
     testMatch.like(of('websocket.endpoint-observed'), [{ ...endpoint, kind: 'observed' }]);
   });
 
-  test('[1.2.2] a message type is declared with its type in method, and observed once', () => {
+  test('[websocket-t104] a message type is declared with its type in method, and observed once', () => {
     const path = { area: 'websocket', tech: 'ws', role: 'server', target: '/suite/ws' };
     const endpoint = { ...path, method: 'orders.one' };
     testMatch.same(callEndpointTool.declared, testMatch.someOf([endpoint]));
@@ -57,7 +57,7 @@ describe('[1.2] call endpoints', () => {
     testMatch.like(of('websocket.endpoint-observed'), [{ ...endpoint, kind: 'observed' }]);
   });
 
-  test('[1.2.3] a type no handler takes and the types sent out are not reported', () => {
+  test('[websocket-t105] a type no handler takes and the types sent out are not reported', () => {
     const methods = callEndpointTool.declared.map((e) => e.method);
     assert.ok(!methods.includes('orders.nothing'));
     assert.ok(!methods.includes('news'));

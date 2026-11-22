@@ -1,7 +1,7 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { config, provider } from '@leyyo/core';
+import { config, Output, provider } from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnAuthenticate,
@@ -17,6 +17,7 @@ import { FakeWsProvider } from './fake.ts';
 @WsController()
 class OrderSocket {
   @OnMessage('orders.create')
+  @Output('string')
   create(): string {
     return 'created';
   }
@@ -30,14 +31,14 @@ class OtherOrderSocket {
   }
 }
 
-describe('[2.1] setup', () => {
+describe('setup', () => {
   afterEach(() => {
     wsServer.$testReset();
     provider.$testClear('ws');
     provider.$testClear('http-server');
   });
 
-  test('[2.1.1] the path is kebab-case segments; the defaults are set', () => {
+  test('[websocket-t64] the path is kebab-case segments; the defaults are set', () => {
     assert.throws(
       () => FakeWsProvider.create(undefined, true).ws({ path: 'ws' }).attach(),
       testMatch.error({ code: 'leyyo.websocket.invalid-path' }),
@@ -51,7 +52,7 @@ describe('[2.1] setup', () => {
     });
   });
 
-  test('[2.1.2] a message type is dotted kebab-case and never error, ping, pong or auth', () => {
+  test('[websocket-t65] a message type is dotted kebab-case and never error, ping, pong or auth', () => {
     for (const type of [
       'Orders.create',
       'orders_create',
@@ -76,7 +77,7 @@ describe('[2.1] setup', () => {
     }
   });
 
-  test('[2.1.3] without controllers and a provider nothing mounts; controllers need both servers', () => {
+  test('[websocket-t66] without controllers and a provider nothing mounts; controllers need both servers', () => {
     assert.equal(wsServer.mount({ controllers: [] }), undefined);
     assert.throws(
       () => wsServer.mount({ controllers: [OrderSocket] }),
@@ -89,7 +90,7 @@ describe('[2.1] setup', () => {
     );
   });
 
-  test('[2.1.4] a server that cannot upgrade is refused; one type has one handler', () => {
+  test('[websocket-t67] a server that cannot upgrade is refused; one type has one handler', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     FakeWsProvider.create(undefined, true).attach();
     assert.throws(
@@ -104,7 +105,7 @@ describe('[2.1] setup', () => {
   });
 });
 
-describe('[2.2] answers that cannot be sent', () => {
+describe('answers that cannot be sent', () => {
   afterEach(async () => {
     await wsServer.close();
     wsServer.$testReset();
@@ -112,7 +113,7 @@ describe('[2.2] answers that cannot be sent', () => {
     provider.$testClear('http-server');
   });
 
-  test('[2.2.1] an answer the socket cannot send is answered with its error; the process goes on', async () => {
+  test('[websocket-t68] an answer the socket cannot send is answered with its error; the process goes on', async () => {
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create().attach();
     wsServer.mount({ controllers: [OrderSocket] });
@@ -140,7 +141,7 @@ describe('[2.2] answers that cannot be sent', () => {
     testMatch.like(answers[1], { error: { name: 'InternalError' } });
   });
 
-  test('[2.2.2] a socket that fails to send never ends the process; the next messages go on', async () => {
+  test('[websocket-t69] a socket that fails to send never ends the process; the next messages go on', async () => {
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create().attach();
     wsServer.mount({ controllers: [OrderSocket] });
@@ -166,7 +167,7 @@ describe('[2.2] answers that cannot be sent', () => {
   });
 });
 
-/** What the slow handlers of [2.3] did, in order. */
+/** What the slow handlers of websocket-t70 to websocket-t74 did, in order. */
 const steps: string[] = [];
 /** Lets the running slow handler finish. */
 let release: () => void = () => undefined;
@@ -193,6 +194,7 @@ class SlowSocket {
 @WsController()
 class ClosingSocket {
   @OnMessage('server.close')
+  @Output('string')
   async close(): Promise<string> {
     await wsServer.close();
     steps.push('closed from handler');
@@ -206,7 +208,7 @@ class ClosingSocket {
   }
 }
 
-describe('[2.3] close waits for the running handlers', () => {
+describe('close waits for the running handlers', () => {
   afterEach(async () => {
     release();
     await wsServer.close();
@@ -234,7 +236,7 @@ describe('[2.3] close waits for the running handlers', () => {
   }
   const sessions: ReturnType<typeof wsServer.open>[] = [];
 
-  test('[2.3.1] a message handler and the disconnect handlers finish before the provider closes', async () => {
+  test('[websocket-t70] a message handler and the disconnect handlers finish before the provider closes', async () => {
     MemoryHttpProvider.create().attach();
     const ws = FakeWsProvider.create().attach();
     vi.spyOn(ws, 'close').mockImplementation(() => {
@@ -264,7 +266,7 @@ describe('[2.3] close waits for the running handlers', () => {
     ]);
   });
 
-  test('[2.3.2] a handler that never ends holds the close only for drainTimeoutMs', async () => {
+  test('[websocket-t71] a handler that never ends holds the close only for drainTimeoutMs', async () => {
     MemoryHttpProvider.create().attach();
     const ws = FakeWsProvider.create().ws({ drainTimeoutMs: 50 }).attach();
     assert.equal(ws.drainTimeoutMs, 50);
@@ -282,7 +284,7 @@ describe('[2.3] close waits for the running handlers', () => {
     assert.ok(!steps.includes('message done'));
   });
 
-  test('[2.3.3] a relay that fails to stop still lets the connections and the provider close', async () => {
+  test('[websocket-t72] a relay that fails to stop still lets the connections and the provider close', async () => {
     const relay: WsRelay = {
       start: () => Promise.resolve(),
       publish: () => Promise.resolve(),
@@ -300,7 +302,7 @@ describe('[2.3] close waits for the running handlers', () => {
     testMatch.same(steps, ['disconnect done']);
   });
 
-  test('[2.3.4] a handler that closes the server never waits for itself; the other handlers are still waited for', async () => {
+  test('[websocket-t73] a handler that closes the server never waits for itself; the other handlers are still waited for', async () => {
     MemoryHttpProvider.create().attach();
     const ws = FakeWsProvider.create().ws({ drainTimeoutMs: 5_000 }).attach();
     const closed = vi.spyOn(ws, 'close');
@@ -317,7 +319,7 @@ describe('[2.3] close waits for the running handlers', () => {
     assert.equal(closed.mock.calls.length, 1);
   });
 
-  test('[2.3.5] a relay that never stops holds the close only for drainTimeoutMs', async () => {
+  test('[websocket-t74] a relay that never stops holds the close only for drainTimeoutMs', async () => {
     const relay: WsRelay = {
       start: () => Promise.resolve(),
       publish: () => Promise.resolve(),
@@ -345,7 +347,7 @@ class AuthSocket {
   }
 }
 
-describe('[2.4] authentication settings', () => {
+describe('authentication settings', () => {
   afterEach(async () => {
     await wsServer.close();
     wsServer.$testReset();
@@ -354,7 +356,7 @@ describe('[2.4] authentication settings', () => {
     config.$testReset();
   });
 
-  test('[2.4.1] off by default; the environment sets them; the setup wins over it', () => {
+  test('[websocket-t75] off by default; the environment sets them; the setup wins over it', () => {
     assert.throws(
       () => FakeWsProvider.create('bad').ws({ authTimeoutMs: -1 }).attach(),
       testMatch.error({ code: 'leyyo.websocket.invalid-auth-timeout' }),
@@ -376,7 +378,7 @@ describe('[2.4] authentication settings', () => {
     testMatch.like(own, { authTimeoutMs: 0, isAuthRequired: false });
   });
 
-  test('[2.4.2] the required mode or a deadline needs an @OnAuthenticate handler', () => {
+  test('[websocket-t76] the required mode or a deadline needs an @OnAuthenticate handler', () => {
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create().ws({ isAuthRequired: true }).attach();
     assert.throws(
@@ -394,7 +396,7 @@ describe('[2.4] authentication settings', () => {
     assert.ok(wsServer.mount({ controllers: [OrderSocket, AuthSocket] }) !== undefined);
   });
 
-  test('[2.4.3] without an @OnAuthenticate handler an auth message is not taken', async () => {
+  test('[websocket-t77] without an @OnAuthenticate handler an auth message is not taken', async () => {
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create().attach();
     wsServer.mount({ controllers: [OrderSocket] });

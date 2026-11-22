@@ -5,8 +5,8 @@ import { testMatch } from '@leyyo/core/testing';
 import { BaseError } from '@leyyo/core';
 import * as websocket from '@leyyo/websocket';
 
-describe('[3.1] texts', () => {
-  test('[3.1.1] every exported error class has its en text', () => {
+describe('texts', () => {
+  test('[websocket-t63] every exported error class has its en text', () => {
     const texts = JSON.parse(
       readFileSync(new URL('../src/assets/i18n/en.json', import.meta.url), 'utf8'),
     ) as Record<string, Record<string, string>>;
