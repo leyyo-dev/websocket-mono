@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-ws",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The ws WebSocket server of the Leyyo platform: the ws library serves the message handlers of @leyyo/websocket",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/websocket-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/websocket-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/websocket-mono/issues"
+    "url": "https://github.com/leyyo-dev/websocket-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/websocket-mono.git",
+    "url": "git+https://github.com/leyyo-dev/websocket-mono.git",
     "directory": "workspaces/ws"
   },
   "license": "ISC",

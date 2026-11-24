@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The Leyyo WebSocket server for Node.js: the ws area and its providers' base, message handlers, connections and rooms",
   "keywords": [
     "leyyo",
@@ -10,13 +10,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/websocket-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/websocket-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/websocket-mono/issues"
+    "url": "https://github.com/leyyo-dev/websocket-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/websocket-mono.git",
+    "url": "git+https://github.com/leyyo-dev/websocket-mono.git",
     "directory": "workspaces/base"
   },
   "license": "ISC",

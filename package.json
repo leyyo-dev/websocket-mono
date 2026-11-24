@@ -8,13 +8,13 @@
     "typescript",
     "x-monorepo"
   ],
-  "homepage": "https://github.com/leyyonet/websocket-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/websocket-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/websocket-mono/issues"
+    "url": "https://github.com/leyyo-dev/websocket-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/websocket-mono.git"
+    "url": "git+https://github.com/leyyo-dev/websocket-mono.git"
   },
   "license": "ISC",
   "author": {
@@ -49,7 +49,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@leyyo/build": "^2.0.0",
+    "@leyyo/build": "^2.0.32",
     "@types/node": "^26.6.5",
     "@vitest/coverage-v8": "^5.0.5",
     "@vitest/eslint-plugin": "^1.6.28",
