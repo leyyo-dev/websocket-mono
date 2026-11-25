@@ -172,8 +172,9 @@ package never imports it:
 | `websocket_connections`    | gauge   | `connection`     |
 | `websocket_messages_total` | counter | `type`, `result` |
 
-`connection` is the name of the `ws` provider (its technology by default, e.g. `ws`), `default`
-before one is mounted. `type` is a message type of `@OnMessage`; a type no handler takes is
+`connection` is the name of the `ws` provider (its technology by default: `ws-lib` for
+`WsLibProvider`, `socket-io` for `SocketIoProvider`; the health check is then `websocket-ws-lib`
+or `websocket-socket-io`), `default` before one is mounted. `type` is a message type of `@OnMessage`; a type no handler takes is
 counted as `unknown`, so a client never makes a label of its own. `result` is `ok` or `error`.
 Without a metrics package plugged into the core (the application imports no `@leyyo/app-infra`)
 nothing is measured.

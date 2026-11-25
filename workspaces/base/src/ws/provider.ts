@@ -62,7 +62,7 @@ export interface WsSessions {
 /** Leyyo options of every WebSocket server (`.ws(...)`). */
 export interface WsOptions {
   /**
-   * Carries `wsServer.broadcast` and `toRoom` to every pod, e.g. `pubSubRelay()` of
+   * Carries `wsServer.broadcast` and `toRoom` to every pod, e.g. `pubsubRelay()` of
    * `@leyyo/websocket-pubsub`; without one they reach this pod's connections only.
    */
   readonly relay?: WsRelay;

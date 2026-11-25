@@ -39,7 +39,7 @@ WsLibProvider.create().wsLib({ perMessageDeflate: false }).ws({ path: '/ws' }).a
 
 Messages are JSON text frames: `{ "type": "orders.create", "id": "7", "data": { ... } }`; the
 answer carries `replyTo`, an error is of type `error`. The ws library's `server`, `port`, `host`,
-`noServer`, `path` and `maxPayload` are Leyyo's and overridden. `WebSocket` and `WebSocketServer`
+`noServer`, `path`, `maxPayload` and `clientTracking` are Leyyo's and overridden. `WebSocket` and `WebSocketServer`
 are re-exported, so applications never install ws themselves.
 
 The path (context path included, `/orders-api/ws`) and each `@OnMessage` type (in `method`) are

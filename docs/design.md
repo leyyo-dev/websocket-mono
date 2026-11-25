@@ -62,8 +62,9 @@ passed and, with `isAuthRequired`, once it authenticated; `join` of a connection
 ignored.
 
 Options of the library that Leyyo owns are overridden, with a warning at start: `ws`'s
-`server`, `port`, `noServer`, `path`, `maxPayload`; Socket.IO's `path`, `transports` (websocket
-only), `maxHttpBufferSize`, `cors`, `pingInterval`.
+`server`, `port`, `host`, `noServer`, `path`, `maxPayload`, `clientTracking`; Socket.IO's `path`,
+`transports` (websocket only), `maxHttpBufferSize`, `cors`, `pingInterval`, `allowRequest`,
+`serveClient`.
 
 ## Messages
 
@@ -185,7 +186,7 @@ to the relay instead of sending; every pod, this one included, takes the message
 sends it to its own connections (all of them, or a room's). `send` stays on this pod: a connection
 lives on one pod, so a user is reached on any pod through a room the user's connections join
 (`users.<id>`). `wsServer.connectRelay()` starts the relay right after `mount` (the lifecycle does
-it); `close` stops it. `pubSubRelay()` of `@leyyo/websocket-pubsub` is the relay over
+it); `close` stops it. `pubsubRelay()` of `@leyyo/websocket-pubsub` is the relay over
 `@leyyo/pubsub`: one channel per service, `<service>.ws-message-sent`, at most once, like the
 sockets. A broker is not used: a message for sockets that are gone is not worth keeping.
 
