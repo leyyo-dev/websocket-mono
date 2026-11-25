@@ -71,8 +71,13 @@ export class SocketIoProvider extends WsProvider<Server> {
         options: overridden,
       });
     }
+    // The upgrades come through the HTTP server at the ws path, and the origin is checked by
+    // `allowRequest`; Socket.IO's own path and its cors middleware would only disagree.
+    const own: SocketIoOptions = { ...given };
+    delete own.path;
+    delete own.cors;
     this._options = {
-      ...given,
+      ...own,
       serveClient: false,
       transports: ['websocket'],
       maxHttpBufferSize: this.maxPayloadBytes,
