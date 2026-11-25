@@ -4,6 +4,7 @@ import { retryTool } from '@leyyo/util-retry';
 import {
   type AnyClass,
   asl,
+  callHandler,
   callLanguage,
   AUTH_CLAIMS,
   builtin,
@@ -550,6 +551,8 @@ class WsServerImpl implements WsServer {
       () => {
         // The mounted path, not the request's: Socket.IO clients add a trailing slash.
         wsCall.setAll({ path: this._path, connectionId: connection.id });
+        // The connection's path names it; each message names itself by its type.
+        callHandler.set('source', this._path);
         // The trace context, and the fields the client's side propagated (W3C baggage) for the
         // whole connection only from a trusted caller: `isBaggageTrusted` of the server when set,
         // else `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
@@ -1044,6 +1047,7 @@ class WsServerImpl implements WsServer {
       // the type of a handled message as its own `event`.
       const result = await asl.fork('ws', () => {
         wsCall.set('event', message.type);
+        callHandler.set('source', message.type);
         const local = localOf(connection);
         return mounted.plan.invoke(message.data, (ctx) => {
           local(ctx);

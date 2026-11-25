@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import {
   asl,
+  callHandler,
   AUTH_CLAIMS,
   CALL_REQUEST,
   callLanguage,
@@ -186,7 +187,12 @@ class SuiteSocket {
     return {
       correlationId: asl.correlationId,
       connectionId: ctx.get(WS_CONNECTION).id,
-      call: { path: wsCall.path, connectionId: wsCall.connectionId, event: wsCall.event },
+      call: {
+        path: wsCall.path,
+        connectionId: wsCall.connectionId,
+        event: wsCall.event,
+        source: callHandler.source,
+      },
       isConnectionInAsl: asl.find(WS_CONNECTION) !== undefined,
       isAuthenticated: ctx.get(WS_CONNECTION).isAuthenticated,
       signedIn: asl.find(SIGNED_IN) ?? null,
@@ -279,6 +285,7 @@ export function wsSuite(
         path: '/suite/ws',
         connectionId: answer.data.connectionId,
         event: 'trace.read',
+        source: 'trace.read',
       });
       assert.equal(answer.data.isConnectionInAsl, false);
       client.close();
