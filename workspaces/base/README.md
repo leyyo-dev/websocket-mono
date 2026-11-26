@@ -52,6 +52,172 @@ through `healthChecks` of `@leyyo/core`: it fails with `WsServerUnavailableError
 takes connections (not mounted, or closing) and with `WsRelayUnavailableError` while a relay is set
 up but has not started (broadcasts and room messages reach only this pod meanwhile). Providers run the shared tests of `@leyyo/websocket/testing/suite` (`wsSuite`).
 
+## Message contract
+
+`@WsApi` shares a service's plain WebSocket messages with its front ends the way `@HttpApi`
+shares its routes: an abstract class whose methods are `@OnMessage` with `@Input` and `@Output`,
+and `sends`, the messages the server sends unasked with the type of their data. A `@WsController`
+extends it and overrides every method; `wsServer.mount` refuses to start when the controller does
+not serve it as declared:
+
+| Key                               | When                                                                        |
+| --------------------------------- | --------------------------------------------------------------------------- |
+| `leyyo.websocket.contract-method` | a method of the contract is not overridden                                  |
+| `leyyo.websocket.contract-type`   | an override takes another type (its own `@OnMessage`)                       |
+| `leyyo.websocket.contract-io`     | an override declares another `@Input` or `@Output`                          |
+| `leyyo.websocket.contract-types`  | the contract's `@OnMessage` types are not its `types` (the literal)         |
+| `leyyo.websocket.invalid-type`    | a type of `types` or `sends` is not dotted kebab-case, is reserved or twice |
+
+The type parameter (`@WsApi<OrderSocketContract>(...)`) checks `types` and `sends` against the
+contract of the service's types package when the code compiles: `sends` names every type the
+contract sends, no other. A body of a contract method is `messageContract(...)`, which throws
+`leyyo.websocket.not-implemented` if it ever runs. A controller without a contract is not touched,
+and a contract controller may take more types of its own. The AsyncAPI document of
+`@leyyo/doc-asyncapi` writes the contract's `sends` as `send` operations.
+
+The service's types package (`@acme/orders-types`) holds the literal of the types and the two
+maps, types only:
+
+```ts
+// order-socket-type.ts
+// leyyo-define:literal
+const ITEMS = ['orders.create', 'orders.count'] as const;
+export type OrderSocketType = (typeof ITEMS)[number];
+export const OrderSocketTypeItems: readonly [OrderSocketType, ...OrderSocketType[]] = ITEMS;
+
+// order-socket.ts
+import type { WsContract, WsMessages } from '@leyyo/websocket-types';
+
+export type OrderSocketMessages = WsMessages<
+  OrderSocketType,
+  {
+    'orders.create': { input: CreateOrder; output: Order };
+    'orders.count': { input: undefined; output: number };
+  }
+>;
+
+export interface OrderSocketSends {
+  'orders.changed': OrderChanged;
+}
+
+export type OrderSocketContract = WsContract<OrderSocketMessages, OrderSocketSends>;
+```
+
+`WsMessages` refuses a type of the literal without its spec and a spec of a type the literal does
+not list. The backend's contract (`@acme/orders-contracts`, runtime code for backends only) is a
+class with `@WsApi`, its DTOs implementing the interfaces of the types package:
+
+```ts
+@WsApi<OrderSocketContract>({
+  types: OrderSocketTypeItems,
+  sends: { 'orders.changed': OrderChangedDto },
+})
+export class OrderSocketApi {
+  @OnMessage('orders.create')
+  @Input(CreateOrderDto)
+  @Output(OrderDto)
+  create(input: CreateOrderDto): Promise<OrderDto> {
+    return messageContract(input);
+  }
+
+  @OnMessage('orders.count')
+  @NoInput()
+  @Output('integer')
+  count(): Promise<number> {
+    return messageContract();
+  }
+}
+```
+
+The service's controller extends it and overrides every method:
+
+```ts
+@WsController()
+@Authenticate()
+export class OrderSocket extends OrderSocketApi {
+  private readonly _orders = inject(OrderService);
+
+  override create(input: CreateOrderDto): Promise<OrderDto> {
+    return this._orders.create(input);
+  }
+
+  override count(): Promise<number> {
+    return this._orders.count();
+  }
+}
+
+await wsServer.toRoom('orders', 'orders.changed', { id: order.id, revision: order.revision });
+```
+
+A front end loads only `@acme/orders-types` and `@leyyo/websocket-types` and implements
+`WsContractSocket` on its own client once (a sketch on the browser's `WebSocket`):
+
+```ts
+import type { OrderSocketContract } from '@acme/orders-types';
+import type {
+  WsContractSocket,
+  WsDownFrame,
+  WsErrorData,
+  WsInputArgs,
+  WsMessageType,
+  WsOutput,
+  WsSent,
+  WsSentType,
+} from '@leyyo/websocket-types';
+
+class OrderSocketClient implements WsContractSocket<OrderSocketContract> {
+  private _next = 0;
+  private readonly _waiting = new Map<string, (frame: WsDownFrame<OrderSocketContract>) => void>();
+  private readonly _listeners = new Map<string, Set<(data: unknown) => void>>();
+
+  constructor(private readonly _socket: WebSocket) {
+    _socket.addEventListener('message', (event) => {
+      const frame = JSON.parse(String(event.data)) as WsDownFrame<OrderSocketContract>;
+      if ('replyTo' in frame && frame.replyTo !== undefined) {
+        this._waiting.get(frame.replyTo)?.(frame);
+      } else {
+        this._listeners.get(frame.type)?.forEach((l) => l(frame.data));
+      }
+    });
+  }
+
+  send<T extends WsMessageType<OrderSocketContract>>(
+    type: T,
+    ...input: WsInputArgs<OrderSocketContract, T>
+  ): Promise<WsOutput<OrderSocketContract, T>> {
+    const id = String(++this._next);
+    return new Promise((resolve, reject) => {
+      this._waiting.set(id, (frame) => {
+        this._waiting.delete(id);
+        if (frame.type === 'error') {
+          reject(frame.data as WsErrorData); // told apart by `name`
+        } else {
+          resolve(frame.data as WsOutput<OrderSocketContract, T>);
+        }
+      });
+      this._socket.send(JSON.stringify({ type, id, data: input[0] }));
+    });
+  }
+
+  on<T extends WsSentType<OrderSocketContract>>(
+    type: T,
+    listener: (data: WsSent<OrderSocketContract, T>) => void,
+  ): () => void {
+    const listeners = this._listeners.get(type) ?? new Set();
+    this._listeners.set(type, listeners);
+    const each = (data: unknown): void => listener(data as WsSent<OrderSocketContract, T>);
+    listeners.add(each);
+    return () => listeners.delete(each);
+  }
+}
+
+const socket = new OrderSocketClient(new WebSocket('wss://api.acme.test/orders-api/ws'));
+const order = await socket.send('orders.create', { title: 'Pens' }); // Order
+const count = await socket.send('orders.count'); // number
+socket.on('orders.changed', (data) => reload(data.id)); // data: OrderChanged
+// socket.send('orders.create', { id: '1' }) and socket.send('orders.drop') fail to compile
+```
+
 ## Authentication
 
 Credentials never travel in the URL (no `?--authorization=` in the query: URLs end up in access

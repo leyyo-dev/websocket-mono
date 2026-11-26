@@ -29,6 +29,7 @@ export {
   type WsSetupOptions,
   type WsSocket,
 } from './ws/provider.ts';
+export { messageContract, WsApi, type WsApiOptions, type WsApiSpec } from './ws/ws-api.ts';
 export type {
   WsPlug,
   WsPlugCatalog,

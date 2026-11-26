@@ -156,14 +156,19 @@ class WsLiveImpl implements WsLive {
           },
         );
       }
-      if (declared.permission.action.trim() === '') {
+      const { action, resource } = declared.permission;
+      if (action.trim() === '' || resource?.trim() === '') {
         throw new DeveloperError(
           'leyyo.websocket.live.invalid-permission',
-          `The live topic ${topic} needs the action a subscriber must be allowed`,
+          action.trim() === ''
+            ? `The live topic ${topic} needs the action a subscriber must be allowed`
+            : `The resource of the live topic ${topic} is blank; give its FQN or leave it out`,
           {
             topic,
+            action,
+            ...(resource === undefined ? {} : { resource }),
             hint: 'A connection gets the events of a topic only when its caller may list its records; permissionCheck.has(action, resource) of @leyyo/core decides.',
-            fix: "Give the permission: { permission: { action: 'list', resource: 'app.User' } }.",
+            fix: "Give the permission with a non-blank action and, when it has one, the FQN of the resource: { permission: { action: 'list', resource: 'app.User' } }; leave resource out for an action of the service.",
           },
         );
       }

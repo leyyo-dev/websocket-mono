@@ -40,6 +40,7 @@ import {
   testResets,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
+import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
 import { wsCall } from './ws-call.ctx.ts';
 import { InvalidCredentialsMessageError } from './errors/invalid-credentials-message.error.ts';
 import { MessageNotFoundError } from './errors/message-not-found.error.ts';
@@ -48,6 +49,7 @@ import { WsRelayUnavailableError } from './errors/ws-relay-unavailable.error.ts'
 import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.ts';
 import { wsMetrics } from './metrics.ts';
 import { unsecuredHandlers } from './unsecured-handlers.ts';
+import { wsApiCheck } from './ws-api-check.ts';
 import type { WsPlug, WsPlugHost } from './plug.ts';
 import {
   WsProvider,
@@ -110,15 +112,6 @@ if (!stereotypes.has('ws-controller')) {
   });
 }
 
-const TYPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$/;
-
-/**
- * The message types of the server itself, never of a handler: `error` (the error of a message
- * without an answer), `ping` and `pong` (a client's own liveness check, answered by the server),
- * `auth` (new credentials for the open connection).
- */
-const RESERVED_TYPES: readonly string[] = ['error', 'ping', 'pong', 'auth'];
-
 /**
  * The waits before a relay that could not start is tried again: 1 s doubled up to 30 s, spread by
  * ±20 % so the pods that lost pub/sub together do not try again together (`retryTool.delayOf` of
@@ -177,7 +170,7 @@ const messageDef = builtin('leyyo.websocket.OnMessage', () =>
     fqn: 'leyyo.websocket.OnMessage',
     context: 'ws',
     validate: (type) => {
-      if (!TYPE.test(type) || RESERVED_TYPES.includes(type)) {
+      if (!MESSAGE_TYPE.test(type) || RESERVED_TYPES.includes(type)) {
         throw setupError(
           'leyyo.websocket.invalid-type',
           `A message type is dotted kebab-case such as 'orders.create', and never ${RESERVED_TYPES.join(', ')}: '${type}'`,
@@ -361,7 +354,8 @@ export interface WsServer extends WsSessions {
    * `ws` provider on the upgrades of its path. The lifecycle does it when the application gets
    * ready.
    * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
-   * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`,
+   * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`, the
+   * `leyyo.websocket.contract-*` errors of a controller that does not serve its `@WsApi`,
    * `leyyo.http.upgrade-unsupported`, and the errors of `compileHandler`.
    */
   mount(
@@ -513,6 +507,8 @@ class WsServerImpl implements WsServer {
     const handlers: { readonly type: string; readonly cls: AnyClass; readonly member: string }[] =
       [];
     for (const cls of controllers) {
+      // A controller that serves a message contract serves all of it, as declared.
+      wsApiCheck.check(cls, messageDef);
       for (const entry of registry.decoratorsOf(cls, { def: messageDef })) {
         const member = entry.member ?? '';
         const type = entry.options as string;
@@ -834,7 +830,7 @@ class WsServerImpl implements WsServer {
   private _mountPlugs(ws: WsProvider): void {
     for (const plug of ws.plugs) {
       for (const type of plug.types) {
-        if (!TYPE.test(type) || RESERVED_TYPES.includes(type)) {
+        if (!MESSAGE_TYPE.test(type) || RESERVED_TYPES.includes(type)) {
           throw setupError(
             'leyyo.websocket.invalid-type',
             `The plug ${plug.name} takes the message type '${type}', which is not dotted kebab-case or is one the server keeps`,
@@ -1073,7 +1069,7 @@ class WsServerImpl implements WsServer {
 
   /** Whether a type may travel through the relay: a message type, not one of the server's own. */
   private _isRelayType(type: unknown): boolean {
-    return typeof type === 'string' && TYPE.test(type) && !RESERVED_TYPES.includes(type);
+    return typeof type === 'string' && MESSAGE_TYPE.test(type) && !RESERVED_TYPES.includes(type);
   }
 
   /**

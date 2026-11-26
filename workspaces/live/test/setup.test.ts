@@ -55,6 +55,27 @@ describe('setup', () => {
     assert.equal(events.expiryGraceMs, 0);
   });
 
+  test('[websocket-t161] a blank resource of a topic permission is invalid; one left out is not', () => {
+    for (const resource of ['', '  ']) {
+      assert.throws(
+        () =>
+          wsLive({
+            events: {
+              topics: { 'user.record-updated': { permission: { action: 'list', resource } } },
+            },
+          }),
+        testMatch.error({
+          code: 'leyyo.websocket.live.invalid-permission',
+          params: { topic: 'user.record-updated', resource },
+        }),
+      );
+    }
+    const serviceAction = wsLive({
+      events: { topics: { 'user.record-updated': { permission: { action: 'list' } } } },
+    });
+    testMatch.like(serviceAction, { topics: ['user.record-updated'] });
+  });
+
   test('[websocket-t151] the catalog names the messages with their schemas, and the topics with their permission and isolation', () => {
     const both = wsLive({
       calls: true,

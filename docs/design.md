@@ -12,7 +12,7 @@ package and its providers. Decided on 2026-11-06.
 | `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket transport) |
 | `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubsubRelay`, broadcasts across pods (a plug)        |
 | `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down (a plug)           |
-| `workspaces/types`    | `@leyyo/websocket-types`    | the types of Live for front ends, no runtime code     |
+| `workspaces/types`    | `@leyyo/websocket-types`    | contract and Live types for front ends, no runtime    |
 
 - The area is `ws` (fixed by `@leyyo/core`); the package prefix is `websocket-`.
 - Two providers that differ (prv.4.1): `ws` speaks plain WebSocket frames, Socket.IO its own
@@ -136,6 +136,45 @@ export class OrderSocket {
   `handshake` (headers and query of the upgrade, ip), `send(type, data)`,
   `close(code?, reason?)`, `join(room)`, `leave(room)`. Handlers read it with
   `ctx.get(WS_CONNECTION)`, from their last parameter.
+
+## Message contract (`@WsApi`)
+
+Built 2026-11-26 (todo websocket-9 of leyyo/common-mono): a service's plain WebSocket messages get
+a contract both sides share, the way HTTP routes do with `@HttpApi`.
+
+- **The front-end side** lives in the service's types package (`{name}-types`), types only: the
+  literal of the message types (`OrderSocketType`, `OrderSocketTypeItems`), the map of messages
+  `WsMessages<OrderSocketType, { 'orders.create': { input: CreateOrder; output: Order } }>` and the
+  map of the messages sent unasked, joined as `WsContract<Messages, Sends>`. `WsMessages` refuses a
+  type of the literal without its spec and a spec the literal does not list.
+- **The generic helpers** live in `@leyyo/websocket-types`: `WsMessageType`, `WsInput`,
+  `WsOutput`, `WsSentType`, `WsSent`, `WsInputArgs`, the frames on the wire (`WsRequestFrame`,
+  `WsReplyFrame`, `WsErrorFrame`, `WsSentFrame`, `WsUpFrame`, `WsDownFrame`) and
+  `WsContractSocket<C>`: `send(type, ...input)` settles with the answer's type (the input may be
+  left out when it may be `undefined`), `on(type, listener)` gets the data of a send. A front end
+  implements `WsContractSocket` on its own client (the leyyo `web` rule: no Leyyo runtime code in a
+  front end); none is shipped.
+- **The backend side** is `@WsApi` of `@leyyo/websocket` on a class whose methods are `@OnMessage`
+  with `@Input` / `@Output`, their bodies `messageContract(...)` (it throws
+  `leyyo.websocket.not-implemented`), in the `{name}-contracts` package. `types` (the literal of the
+  types package) and `sends` (type to its data's `TypeInput`) are optional; the type parameter
+  `@WsApi<OrderSocketContract>(...)` checks them when the code compiles: `types` only of the
+  contract's messages, `sends` every type the contract sends and no other (then required).
+- **The start check** (`wsServer.mount`, before the handlers are compiled): a `@WsController` that
+  extends a `@WsApi` class must override every method of it (`leyyo.websocket.contract-method`),
+  keep its type (`contract-type`) and its `@Input` / `@Output` (`contract-io`; the same ones written
+  again are fine), and the contract's `@OnMessage` types must be its `types` when given
+  (`contract-types`). The contract is the class that carries the `@WsApi` the controller sees. A
+  controller without a contract is not touched; a contract controller may take more types of its
+  own, as an `@HttpApi` controller may serve more routes.
+- **Why a start check** when HTTP checks overrides only in the editor (`leyyo.http.contract-method`
+  of `@leyyo/server`'s editor plugin): an unserved route answers with `leyyo.http.not-implemented`
+  and shows in the API document; an unserved message would silently answer a front end built
+  against the contract. The check runs once per controller at mount, nothing per message.
+- **Sends are declarations only**: `wsServer.send`, `broadcast`, `toRoom` and `connection.send`
+  stay untyped; the contract's `sends` feed the types of the front end and the AsyncAPI document
+  (`send` operations, leyyo/doc-mono), not a check at run time.
+- The reserved types (`error`, `ping`, `pong`, `auth`) and Live's are not part of a contract.
 
 ## Authentication
 

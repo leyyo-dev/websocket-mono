@@ -377,20 +377,6 @@ the raw requests of the path too. Today only the websocket transport runs. Not a
 
 **websocket-u27**
 
-## A message contract shared with front ends (planned, todo [9])
-
-**Situation.** The front end and the server must agree on message types and their data, as they do
-for HTTP routes.
-
-**In NestJS.** Nothing is built in; AsyncAPI generators (nestjs-asyncapi) document gateways but do
-not give the client a typed contract.
-
-**What Leyyo plans.** `@WsApi`, like `@HttpApi` of `@leyyo/common-http`: the message types and
-their DTOs in a types package that the server and the front end share; and
-`leyyo generate ws-controller` in the CLI (todo [8]). Not available yet.
-
-**websocket-u28**
-
 ## Calling the routes through the socket (2026-11-26)
 
 **Situation.** A dashboard keeps one WebSocket open for hours and calls a dozen routes a minute.
@@ -427,6 +413,10 @@ that does not use it behaves as before. Streams and files stay on HTTP: an answe
 socket is one message (406, 415).
 
 **websocket-u147** websocket-t127, websocket-t128, websocket-t129, websocket-t134
+
+**websocket-d162** websocket-t127 — Sending `http` before `auth`: the connection is closed unanswered; authenticate first, then call.
+
+**websocket-d163** websocket-t129 — `Authorization` or `Cookie` on a call's headers: refused; the caller is the connection, set by its `auth` message.
 
 ## Records that changed, told to the screens that show them (2026-11-26)
 
@@ -468,6 +458,8 @@ see, so the event carries none; the revision lets the client skip events out of 
 
 **websocket-u148** websocket-t130, websocket-t131, websocket-t133
 
+**websocket-d164** websocket-t130 — Subscribing to a topic `wsLive` does not declare, or without the permission to list its entity: refused (404, 403).
+
 ## Catching up after a reconnect (2026-11-26)
 
 **Situation.** A phone loses its network for twenty seconds in a lift. When it connects again, the
@@ -490,6 +482,8 @@ again. The front end takes the shapes from `@leyyo/websocket-types`.
 client may resume anywhere; a store shared between pods would add a dependency to save a reload.
 
 **websocket-u149** websocket-t126, websocket-t132, websocket-t121, websocket-t122
+
+**websocket-d165** websocket-t132 — Subscribing again after a reconnect without `since`: the events sent meanwhile are lost silently; send the last `position` seen.
 
 ## The catalog of live events, in the documents and the endpoints (2026-11-26)
 
@@ -516,6 +510,46 @@ so leyyo/doc-mono reads it from the provider registry without importing Live, an
 imports the documents.
 
 **websocket-u152** websocket-t150, websocket-t151, doc-t118, doc-t119
+
+## A message contract shared with the front ends (2026-11-26)
+
+**Situation.** A front end sends `orders.create` over the socket and listens to `orders.changed`.
+Its developers retype the message names and the shapes of every input, answer and event by hand,
+and a renamed type or a new field on the server breaks the screen only at run time.
+
+**In NestJS.** `@SubscribeMessage('orders.create')` names an event in the gateway only; nothing
+shares the set of events, their payloads or what the server emits with a client. Teams write a
+shared interface file by hand, or use Socket.IO's typed `Server<ClientToServerEvents,
+ServerToClientEvents>`, which types the emitter but not the answers of acknowledgements and binds
+the types to Socket.IO.
+
+**What Leyyo offers.** The service's types package declares the contract once, types only: the
+literal of the message types, `WsMessages<OrderSocketType, { ... }>` (type to input and output)
+and the map of what the server sends unasked, joined as `WsContract`. The backend's `@WsApi` class
+declares the same messages with their DTOs, checked against that contract when the code compiles
+(`@WsApi<OrderSocketContract>({ types: OrderSocketTypeItems, sends: { ... } })`); the
+`@WsController` extends it, and the server does not start when a method is missing or serves
+another type, input or output. A front end types its own client with `WsContractSocket`:
+`socket.send('orders.create', input)` gives the answer's type, and a wrong type or input does not
+compile.
+
+**What it brings.**
+
+- One list of types and one map of shapes, used by the server, the front ends and the AsyncAPI
+  document (which writes the `sends` as `send` operations).
+- Drift is caught early: in the compiler (the literal against the maps, `sends` against the
+  contract), at start (the controller against the class), never by a user.
+- It works on plain WebSocket and on Socket.IO alike; the front end keeps its own client.
+
+**Why it is shaped this way.** It follows `@HttpApi`: a class the controller extends, its methods
+the declarations. A front end never runs Leyyo code (the leyyo `web` rule), so its side is types
+only, in the types package, and `@leyyo/websocket-types` holds the generic helpers. The start check
+is stricter than HTTP's editor check, since a socket has no route table a client could read to find
+a missing message.
+
+**websocket-u160** websocket-t153, websocket-t154, websocket-t155, websocket-t156, websocket-t157, websocket-t158, websocket-t159, doc-t121
+
+**websocket-d166** websocket-t156, websocket-t157 — A controller that misses or changes a method of its `@WsApi` contract: the start fails, not the first message.
 
 ## At parity with NestJS
 
