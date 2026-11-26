@@ -50,7 +50,7 @@ wsServer.toRoom('orders', 'orders.changed', order);
 when it drains. It registers a non-critical health check, `websocket-<name>` (the provider's name),
 through `healthChecks` of `@leyyo/core`: it fails with `WsServerUnavailableError` while no server
 takes connections (not mounted, or closing) and with `WsRelayUnavailableError` while a relay is set
-up but has not started (broadcasts and room messages reach only this pod meanwhile). Providers run the shared tests of `@leyyo/websocket/testing` (`wsSuite`).
+up but has not started (broadcasts and room messages reach only this pod meanwhile). Providers run the shared tests of `@leyyo/websocket/testing/suite` (`wsSuite`).
 
 ## Authentication
 

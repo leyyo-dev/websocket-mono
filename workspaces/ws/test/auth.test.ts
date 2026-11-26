@@ -1,5 +1,5 @@
 import { NodeHttpProvider } from '@leyyo/server-node';
-import { wsAuthSuite } from '@leyyo/websocket/testing';
+import { wsAuthSuite } from '@leyyo/websocket/testing/suite';
 import { WsLibProvider } from '@leyyo/websocket-ws';
 import { connect } from './client.ts';
 

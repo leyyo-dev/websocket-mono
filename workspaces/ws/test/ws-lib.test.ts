@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { callEndpointTool, hub } from '@leyyo/core';
 import { type SentEvent, testMatch, testTool } from '@leyyo/core/testing';
 import { NodeHttpProvider } from '@leyyo/server-node';
-import { wsSuite } from '@leyyo/websocket/testing';
+import { wsSuite } from '@leyyo/websocket/testing/suite';
 import { WsLibProvider } from '@leyyo/websocket-ws';
 import { connect } from './client.ts';
 

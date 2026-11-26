@@ -25,7 +25,7 @@ import {
   type HandlerContext,
 } from '@leyyo/core';
 import { httpServer, type HttpServerOptions, type HttpServerProvider } from '@leyyo/server';
-import { wsCall } from '../ws/ws-call.ctx.ts';
+import { wsCall } from '../../ws/ws-call.ctx.ts';
 import {
   OnAuthenticate,
   OnConnect,
@@ -34,8 +34,8 @@ import {
   WS_CONNECTION,
   WsController,
   wsServer,
-} from '../ws/server.ts';
-import type { WsAnswer, WsOptions, WsProvider } from '../ws/provider.ts';
+} from '../../ws/server.ts';
+import type { WsAnswer, WsOptions, WsProvider } from '../../ws/provider.ts';
 
 /**
  * The behaviour every WebSocket server provider must have, run against a real port with the

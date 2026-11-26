@@ -238,5 +238,5 @@ this repository (the tests use the libraries' own clients), so nothing is report
 
 ## Tests
 
-`wsSuite` of `@leyyo/websocket/testing`: every provider runs it on a real port with the node
+`wsSuite` of `@leyyo/websocket/testing/suite`: every provider runs it on a real port with the node
 HTTP provider of `@leyyo/server-node` (dev dependency).

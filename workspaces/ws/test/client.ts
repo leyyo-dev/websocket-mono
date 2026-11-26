@@ -1,5 +1,5 @@
 import type { WsAnswer } from '@leyyo/websocket';
-import type { SuiteClient } from '@leyyo/websocket/testing';
+import type { SuiteClient } from '@leyyo/websocket/testing/suite';
 import { WebSocket } from '@leyyo/websocket-ws';
 
 /** A client of the JSON frames of the ws provider. */

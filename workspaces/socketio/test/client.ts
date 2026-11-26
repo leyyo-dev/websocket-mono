@@ -1,5 +1,5 @@
 import type { WsAnswer } from '@leyyo/websocket';
-import type { SuiteClient } from '@leyyo/websocket/testing';
+import type { SuiteClient } from '@leyyo/websocket/testing/suite';
 import { io } from 'socket.io-client';
 
 /** A Socket.IO client: events are messages, acknowledgements their answers. */
