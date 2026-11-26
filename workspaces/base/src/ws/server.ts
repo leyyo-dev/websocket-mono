@@ -47,6 +47,7 @@ import { UnauthenticatedConnectionError } from './errors/unauthenticated-connect
 import { WsRelayUnavailableError } from './errors/ws-relay-unavailable.error.ts';
 import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.ts';
 import { wsMetrics } from './metrics.ts';
+import { unsecuredHandlers } from './unsecured-handlers.ts';
 import {
   WsProvider,
   type WsAnswer,
@@ -233,6 +234,11 @@ interface Mounted {
   readonly plan: HandlerPlan;
   /** Marks the type used: its first message reports it observed (`callEndpointTool`). */
   readonly observe: () => void;
+  /**
+   * The developer error the handler is closed with (no security, `unsecuredHandlers`); every
+   * message of its type is answered with it.
+   */
+  readonly closed?: DeveloperError;
 }
 
 /** A marker that marks nothing, until the server reports its endpoints. */
@@ -478,6 +484,8 @@ class WsServerImpl implements WsServer {
     const compile = { ...options, joinScope: true };
     this._pipeline = options.pipeline ?? pipeline;
     const where = new Map<string, string>();
+    const handlers: { readonly type: string; readonly cls: AnyClass; readonly member: string }[] =
+      [];
     for (const cls of controllers) {
       for (const entry of registry.decoratorsOf(cls, { def: messageDef })) {
         const member = entry.member ?? '';
@@ -498,6 +506,7 @@ class WsServerImpl implements WsServer {
         }
         where.set(type, target);
         this._messages.set(type, { plan: compileHandler(cls, member, compile), observe: noop });
+        handlers.push({ type, cls, member });
       }
       for (const entry of registry.decoratorsOf(cls, { def: connectDef })) {
         this._connects.push(compileHandler(cls, entry.member ?? '', compile));
@@ -523,6 +532,25 @@ class WsServerImpl implements WsServer {
           fix: 'Add a verifying handler to a WebSocket controller:\n@OnAuthenticate() @Authenticate() authenticated(): void {}\nor turn isAuthRequired and authTimeoutMs (WS_IS_AUTH_REQUIRED, WS_AUTH_TIMEOUT_MS) off.',
         },
       );
+    }
+    // Connections that must authenticate, or are authenticated as they open, secure every message.
+    const isConnectionSecured =
+      this._isAuthRequired ||
+      this._connects.some((p) => p.middleware.some((m) => m.def.tags.includes('security')));
+    for (const { type, cls, member } of handlers) {
+      const mounted = this._messages.get(type);
+      if (mounted !== undefined) {
+        const closed = unsecuredHandlers.check({
+          cls,
+          member,
+          type,
+          plan: mounted.plan,
+          isConnectionSecured,
+        });
+        if (closed !== undefined) {
+          this._messages.set(type, { ...mounted, closed });
+        }
+      }
     }
     this._path = `${http.contextPath}${ws.path}`;
     this._report(ws.library);
@@ -1041,6 +1069,13 @@ class WsServerImpl implements WsServer {
       answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, language);
       // A type no handler takes comes from the client; it never becomes a label of its own.
       wsMetrics.handled('unknown', 'error');
+    } else if (mounted.closed !== undefined) {
+      mounted.observe();
+      // The client sees a hidden 500; the log names the problem, as the warning at start did.
+      log.error('a closed websocket handler was called', mounted.closed, { type: message.type });
+      const result = toErrorResult(mounted.closed, asl.correlationId);
+      wsMetrics.handled(message.type, 'error');
+      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
     } else {
       mounted.observe();
       // A message runs in a fork of the connection's context: its path and connection id, and

@@ -152,6 +152,23 @@ a growing wait (1 s doubled up to 30 s, spread by ±20 % through `@leyyo/util-re
 `broadcast` and `toRoom` reach only this pod's connections, with a warning at most once a minute.
 A relay set up wrong (a `DeveloperError` from its start) fails the start and is not tried again.
 
+## Handlers without security
+
+Every `@OnMessage` handler says who may send its messages: a security middleware (a decorator of
+`@leyyo/security` such as `@Authenticate()` on the handler or its controller, or one the app uses
+for the `ws` context), connections that must authenticate first (`isAuthRequired`, or an
+`@OnConnect` handler with a security middleware), or `@Public()` for a message open to everyone.
+`wsServer.mount` warns of every handler that says none of them
+(`leyyo.websocket.handler.unsecured`, also written to `.TODO.md` on a developer machine). In
+production and staging (`DEPLOY_ENV`, else `NODE_ENV`; an unstated environment is production) such
+a handler is closed: its messages are answered with a developer error
+(`leyyo.websocket.unsecured-handler`, a hidden `InternalError` to the client; an `error` frame for
+a message without `id`) and the log names it. `WS_SHOULD_CLOSE_UNSECURED_HANDLERS=false` (on by
+default) keeps it open there too, with the warning only;
+`@Suppress('leyyo.websocket.handler.unsecured', reason)` on the handler silences the warning and
+keeps it open. Leyyo's own controllers (an FQN starting with `leyyo.`) are not checked; the
+`@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` handlers are not either.
+
 ## Messages of the server
 
 `error`, `ping`, `pong` and `auth` belong to the server; no `@OnMessage` takes them. Next to the
