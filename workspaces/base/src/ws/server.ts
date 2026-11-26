@@ -48,9 +48,11 @@ import { WsRelayUnavailableError } from './errors/ws-relay-unavailable.error.ts'
 import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.ts';
 import { wsMetrics } from './metrics.ts';
 import { unsecuredHandlers } from './unsecured-handlers.ts';
+import type { WsPlug, WsPlugHost } from './plug.ts';
 import {
   WsProvider,
   type WsAnswer,
+  type WsSendFields,
   type WsHandshake,
   type WsInbound,
   type WsRelay,
@@ -75,8 +77,11 @@ export interface WsConnection {
    * later `auth` is refused (the credentials taken before stay too).
    */
   readonly isAuthenticated: boolean;
-  /** Sends a message the client did not ask for. */
-  send(type: string, data: unknown): void;
+  /**
+   * Sends a message the client did not ask for; `fields` are more fields of its envelope
+   * (`position`).
+   */
+  send(type: string, data: unknown, fields?: WsSendFields): void;
   /** Closes the connection; 1000 (normal) by default. */
   close(code?: number, reason?: string): void;
   /** Puts it in a room of this process, for `wsServer.toRoom`; ignored once it closed. */
@@ -221,7 +226,7 @@ export const OnConnect = connectDef.factory(() => connectDef.decorate());
  * keeps what it had. Values a handler sets (the user) reach every later message. It runs again for
  * each `auth` (a new token before the old one expires); `ctx.get(WS_CONNECTION).isAuthenticated`
  * tells whether the connection had authenticated before. When the verified claims (`AUTH_CLAIMS`)
- * carry `exp`, the connection is closed then (1008), unless a later `auth` brought new
+ * carry `exp`, the connection is closed then (`WS_AUTH_CLOSE_CODE`, 1008 by default), unless a later `auth` brought new
  * credentials. Without such a handler the server takes no `auth` message.
  */
 export const OnAuthenticate = authenticateDef.factory(() => authenticateDef.decorate());
@@ -292,6 +297,13 @@ class Connection implements WsConnection {
   /** Its messages whose handlers run now. */
   inFlight = 0;
   /**
+   * Whether its credentials expired while a plug keeps its running messages (`expiryGraceMs`):
+   * no new message is taken, and it closes once they ended or the grace is over.
+   */
+  isExpiring = false;
+  /** Called when its last running message ended, while it is expiring. */
+  onIdle: (() => void) | undefined;
+  /**
    * The caller's request of its messages (`CALL_REQUEST`): the upgrade request, with the
    * credential headers an `auth` message replaced.
    */
@@ -306,8 +318,12 @@ class Connection implements WsConnection {
     this.request = handshake;
   }
 
-  send(type: string, data: unknown): void {
-    this.socket.send(type, data);
+  send(type: string, data: unknown, fields?: WsSendFields): void {
+    if (fields === undefined) {
+      this.socket.send(type, data);
+    } else {
+      this.socket.send(type, data, fields);
+    }
   }
 
   close(code?: number, reason?: string): void {
@@ -441,6 +457,16 @@ class WsServerImpl implements WsServer {
   private _owners = new WeakMap<object, Promise<unknown>>();
   /** Whether `close` runs: messages are dropped and new connections closed. */
   private _isClosing = false;
+  /** The plugs of the mounted provider, by the message types they take. */
+  private _plugTypes = new Map<string, WsPlug>();
+  /** The plugs mounted, in their order; `close` closes them. */
+  private _plugs: WsPlug[] = [];
+  /** The markers of the plugs' call endpoints (their types and topics), by type. */
+  private _plugObservers = new Map<string, () => void>();
+  /** How long an expired connection keeps its running messages: the longest grace of the plugs. */
+  private _expiryGraceMs = 0;
+  /** The close code of a connection closed for its credentials (`WS_AUTH_CLOSE_CODE`). */
+  private _authCloseCode = 1008;
 
   get types(): readonly string[] {
     return [...this._messages.keys()];
@@ -552,6 +578,8 @@ class WsServerImpl implements WsServer {
         }
       }
     }
+    this._authCloseCode = ws.authCloseCode;
+    this._mountPlugs(ws);
     this._path = `${http.contextPath}${ws.path}`;
     this._report(ws.library);
     ws.start(http, this._path, this);
@@ -598,7 +626,7 @@ class WsServerImpl implements WsServer {
       if (this._authTimeoutMs > 0) {
         connection.authTimer = setTimeout(() => {
           if (!connection.isAuthenticated && !connection.isClosed) {
-            connection.close(1008, 'authentication timeout');
+            connection.close(this._authCloseCode, 'authentication timeout');
           }
         }, this._authTimeoutMs);
         connection.authTimer.unref();
@@ -607,8 +635,9 @@ class WsServerImpl implements WsServer {
     const maxInFlight = this._provider?.maxMessagesInFlight ?? 32;
     return {
       receive: (message) => {
-        if (this._isClosing) {
-          // The connection is about to be closed (1001); no handler starts any more.
+        if (this._isClosing || connection.isExpiring) {
+          // The connection is about to be closed (1001, or its credentials expired); no handler
+          // starts any more.
           return;
         }
         if (connection.inFlight >= maxInFlight) {
@@ -624,6 +653,9 @@ class WsServerImpl implements WsServer {
               }
             } finally {
               connection.inFlight -= 1;
+              if (connection.inFlight === 0) {
+                connection.onIdle?.();
+              }
             }
           }),
         ).catch((e: unknown) => {
@@ -711,6 +743,7 @@ class WsServerImpl implements WsServer {
       if (relay !== undefined) {
         await this._stopRelay(relay, deadline);
       }
+      await this._closePlugs();
       await this._drain(deadline);
       for (const connection of [...this._connections.values()]) {
         try {
@@ -785,6 +818,86 @@ class WsServerImpl implements WsServer {
     this._running = new Set();
     this._owners = new WeakMap();
     this._isClosing = false;
+    this._plugTypes = new Map();
+    this._plugs = [];
+    this._plugObservers = new Map();
+    this._expiryGraceMs = 0;
+    this._authCloseCode = 1008;
+  }
+
+  /**
+   * Mounts the plugs of the provider (`plugs`): their types must be free (not reserved, not a
+   * handler's, not another plug's), then each checks the server and starts.
+   * @throws {DeveloperError} `leyyo.websocket.plug-type-taken`, `leyyo.websocket.invalid-type`, and
+   * the errors of a plug's `mount`.
+   */
+  private _mountPlugs(ws: WsProvider): void {
+    for (const plug of ws.plugs) {
+      for (const type of plug.types) {
+        if (!TYPE.test(type) || RESERVED_TYPES.includes(type)) {
+          throw setupError(
+            'leyyo.websocket.invalid-type',
+            `The plug ${plug.name} takes the message type '${type}', which is not dotted kebab-case or is one the server keeps`,
+            {
+              plug: plug.name,
+              type,
+              reserved: RESERVED_TYPES,
+              hint: 'A plug takes messages of its own types beside the handlers; a type is dotted kebab-case, and the server keeps error, ping, pong and auth for itself.',
+              fix: `Give the plug ${plug.name} dotted kebab-case types other than ${RESERVED_TYPES.join(', ')}.`,
+            },
+          );
+        }
+        const other = this._messages.has(type)
+          ? 'a handler'
+          : this._plugTypes.has(type)
+            ? `the plug ${this._plugTypes.get(type)?.name ?? ''}`
+            : undefined;
+        if (other !== undefined) {
+          throw setupError(
+            'leyyo.websocket.plug-type-taken',
+            `The message type '${type}' of the plug ${plug.name} is taken by ${other}`,
+            {
+              plug: plug.name,
+              type,
+              hint: 'A message type is routed to one taker; a plug and a handler (or two plugs) of the same type would leave it unclear which one answers.',
+              fix: `Give the handler another type than '${type}', or leave the plug ${plug.name} out of .ws({ plugs }).`,
+            },
+          );
+        }
+        this._plugTypes.set(type, plug);
+      }
+    }
+    const host: WsPlugHost = {
+      label: ws.label,
+      hasAuthenticate: this._authenticates.length > 0,
+      authCloseCode: this._authCloseCode,
+      deliver: (room, type, data, fields) => {
+        this._plugObservers.get(type)?.();
+        for (const connection of this._rooms.of(room)) {
+          if (this._canReceive(connection)) {
+            connection.send(type, data, fields);
+          }
+        }
+      },
+    };
+    for (const plug of ws.plugs) {
+      plug.mount(host);
+      this._plugs.push(plug);
+      this._expiryGraceMs = Math.max(this._expiryGraceMs, plug.expiryGraceMs);
+    }
+  }
+
+  /** Closes the plugs; one that fails is logged, the rest still close. */
+  private async _closePlugs(): Promise<void> {
+    const plugs = this._plugs;
+    this._plugs = [];
+    for (const plug of plugs) {
+      try {
+        await plug.close();
+      } catch (e) {
+        log.error('websocket plug failed to close', e, { plug: plug.name });
+      }
+    }
   }
 
   /**
@@ -845,8 +958,11 @@ class WsServerImpl implements WsServer {
    * Reports the path and the message types on the hub (`callEndpointTool` of `@leyyo/core`): the
    * path stands for the connection, each type is an endpoint of the path with the type in
    * `method`. Declared now; observed with the first connection, and the first message of the type.
-   * The types the server sends out (`send`, `broadcast`, `toRoom`) are not reported: role `server`
-   * is what it serves.
+   * The types of the plugs are reported the same way, observed with the first message that reaches
+   * the plug, and so are their topics (`isTopic` of their catalog), observed with the first event
+   * delivered: a client subscribes to them, so the server serves them. The other types the server
+   * sends out (`send`, `broadcast`, `toRoom`, a plug's notices) are not reported: role `server` is
+   * what it serves.
    */
   private _report(tech: string): void {
     const path: CallEndpointInput = { area: 'websocket', tech, role: 'server', target: this._path };
@@ -856,6 +972,15 @@ class WsServerImpl implements WsServer {
       const endpoint: CallEndpointInput = { ...path, method: type };
       callEndpointTool.declare(endpoint);
       this._messages.set(type, { ...mounted, observe: callEndpointTool.observer(endpoint) });
+    }
+    this._plugObservers = new Map();
+    for (const plug of this._plugs) {
+      const topics = (plug.catalog?.sends ?? []).filter((m) => m.isTopic === true);
+      for (const type of [...plug.types, ...topics.map((m) => m.type)]) {
+        const endpoint: CallEndpointInput = { ...path, method: type };
+        callEndpointTool.declare(endpoint);
+        this._plugObservers.set(type, callEndpointTool.observer(endpoint));
+      }
     }
   }
 
@@ -1054,6 +1179,21 @@ class WsServerImpl implements WsServer {
       }
       return;
     }
+    const plug = this._plugTypes.get(message.type);
+    if (plug !== undefined) {
+      // A plug's own type: the plug decides, also for a connection that has not authenticated.
+      this._plugObservers.get(message.type)?.();
+      await plug.receive({
+        type: message.type,
+        data: message.data,
+        connection,
+        isAsking: message.answer !== undefined,
+        answer: (answer) => {
+          this._answer(connection, message, answer);
+        },
+      });
+      return;
+    }
     const mounted = this._messages.get(message.type);
     let answer: WsAnswer;
     // The language of the answer, read where its texts were written.
@@ -1194,7 +1334,7 @@ class WsServerImpl implements WsServer {
   }
 
   /**
-   * Closes the connection (1008, `credentials expired`) at `at` (epoch milliseconds), replacing
+   * Closes the connection (`WS_AUTH_CLOSE_CODE`, `credentials expired`) at `at` (epoch milliseconds), replacing
    * the time its earlier credentials set; `undefined` (credentials without an expiry) clears it.
    */
   private _expireAt(connection: Connection, at: number | undefined): void {
@@ -1209,12 +1349,40 @@ class WsServerImpl implements WsServer {
         if (left > MAX_TIMER_MS) {
           this._expireAt(connection, at);
         } else if (!connection.isClosed) {
-          connection.close(1008, 'credentials expired');
+          this._expire(connection);
         }
       },
       Math.min(Math.max(left, 0), MAX_TIMER_MS),
     );
     connection.expiryTimer.unref();
+  }
+
+  /**
+   * Closes a connection whose credentials expired (`WS_AUTH_CLOSE_CODE`, `credentials expired`):
+   * at once, or, when a plug keeps running messages (`expiryGraceMs`), once they ended or the grace
+   * is over; it takes no new message meanwhile.
+   */
+  private _expire(connection: Connection): void {
+    const close = (): void => {
+      if (!connection.isClosed) {
+        connection.close(this._authCloseCode, 'credentials expired');
+      }
+    };
+    if (this._expiryGraceMs <= 0 || connection.inFlight === 0) {
+      close();
+      return;
+    }
+    connection.isExpiring = true;
+    const grace = setTimeout(() => {
+      connection.onIdle = undefined;
+      close();
+    }, this._expiryGraceMs);
+    grace.unref();
+    connection.onIdle = () => {
+      connection.onIdle = undefined;
+      clearTimeout(grace);
+      close();
+    };
   }
 
   /**

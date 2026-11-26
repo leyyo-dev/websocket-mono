@@ -23,11 +23,20 @@ export {
   type WsOptions,
   type WsRelay,
   type WsRelayMessage,
+  type WsSendFields,
   type WsSession,
   type WsSessions,
   type WsSetupOptions,
   type WsSocket,
 } from './ws/provider.ts';
+export type {
+  WsPlug,
+  WsPlugCatalog,
+  WsPlugConnection,
+  WsPlugHost,
+  WsPlugMessage,
+  WsPlugMessageSpec,
+} from './ws/plug.ts';
 export {
   OnAuthenticate,
   OnConnect,

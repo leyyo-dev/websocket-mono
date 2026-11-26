@@ -98,17 +98,19 @@ export class OrderSocket {
 A credential is still verified for each message that asks for it (`@Authenticate` on the
 message): a token revoked while the connection is open is refused (401) from that message on. When
 the verified claims (`AUTH_CLAIMS`) carry `exp`, as a JWT's do, the connection is closed then
-(1008, `credentials expired`). Before it expires the client sends the new token in another `auth`
+(`WS_AUTH_CLOSE_CODE`, 1008 by default, `credentials expired`). Before it expires the client sends the new token in another `auth`
 message: the `@OnAuthenticate` handlers run again (`isAuthenticated` is `true` then) and the
 connection lives until the new `exp`.
 
 Two settings of `.ws(...)` close the door to connections that never authenticate; both are off by
-default, and the setup wins over the environment (`WsConfig`):
+default, and the setup wins over the environment (`WsConfig`). A third picks the close code of a
+connection closed for its credentials:
 
-| Option           | Environment           | Default | Meaning                                                                                                                                                                            |
-| ---------------- | --------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isAuthRequired` | `WS_IS_AUTH_REQUIRED` | off     | until the connection authenticated, every message but `auth` and `ping` is answered with `UnauthenticatedConnectionError` (401), and no send, broadcast or room message reaches it |
-| `authTimeoutMs`  | `WS_AUTH_TIMEOUT_MS`  | `0`     | a connection that has not authenticated within it is closed (1008); `0` waits without end                                                                                          |
+| Option           | Environment           | Default | Meaning                                                                                                                                                                                                     |
+| ---------------- | --------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isAuthRequired` | `WS_IS_AUTH_REQUIRED` | off     | until the connection authenticated, every message but `auth` and `ping` is answered with `UnauthenticatedConnectionError` (401), and no send, broadcast or room message reaches it                          |
+| `authTimeoutMs`  | `WS_AUTH_TIMEOUT_MS`  | `0`     | a connection that has not authenticated within it is closed (`authCloseCode`); `0` waits without end                                                                                                        |
+| `authCloseCode`  | `WS_AUTH_CLOSE_CODE`  | `1008`  | the close code of the auth deadline, the token's expiry and Live's call before `auth`: 1008, or 3000-4999 (4401) so clients tell a token problem from any other close; opt-in. Socket.IO has no close codes |
 
 Either needs an `@OnAuthenticate` handler (`leyyo.websocket.no-authenticate` at mount otherwise).
 `@OnConnect` runs at the upgrade, before any `auth` message, with the upgrade request only: leave
@@ -151,6 +153,17 @@ start (its pub/sub connection is down) does not stop the start: it is logged and
 a growing wait (1 s doubled up to 30 s, spread by ±20 % through `@leyyo/util-retry`) until it starts or the server closes, and meanwhile
 `broadcast` and `toRoom` reach only this pod's connections, with a warning at most once a minute.
 A relay set up wrong (a `DeveloperError` from its start) fails the start and is not tried again.
+
+Plugs (`plugs` of `.ws(...)`, a `WsPlug` each) take messages of their own types beside the
+handlers, such as the calls and events of `@leyyo/websocket-live`. A plug's types are free
+(`leyyo.websocket.plug-type-taken` for a type of a handler or of another plug), its messages reach
+it before the check of `isAuthRequired`, it may deliver to a room of this pod
+(`WsPlugHost.deliver`, with envelope fields such as a live event's `position`), and with its
+`expiryGraceMs` an expired connection takes no new message and closes once its running ones ended
+or the grace is over. A plug may give a `catalog` (`WsPlugCatalog`: the messages it `takes` and
+`sends`, with the JSON Schemas of their data, `isTopic` for a type clients subscribe to, `details`
+for the documents); the AsyncAPI document of `@leyyo/doc-asyncapi` reads it from `plugs` of the
+provider. A server without plugs works as before.
 
 ## Handlers without security
 
@@ -203,5 +216,7 @@ When it mounts the handlers, the server reports them on the hub as call endpoint
 `socket.io`): the path (context path included, `/orders-api/ws`) for the connection, and each
 `@OnMessage` type as an endpoint of the same path with the type in `method`
 (`{ target: '/orders-api/ws', method: 'orders.create' }`). The path is observed with the first
-connection, a type with its first message. A type no handler takes and the types the server sends
-out are not reported. Metadata only; counts are in the metrics.
+connection, a type with its first message. The types of the plugs are reported the same way, and
+so are their topics (`isTopic` in their catalog), observed with the first event delivered. A type
+no handler takes and the other types the server sends out (`send`, `broadcast`, `toRoom`, a plug's
+notices) are not reported. Metadata only; counts are in the metrics.

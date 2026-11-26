@@ -14,6 +14,8 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
 | `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider`, on the ws library     |
 | `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider`, on Socket.IO       |
 | `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubSubRelay`, broadcasts across pods  |
+| `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down     |
+| `workspaces/types`    | `@leyyo/websocket-types`    | the types of Live, for front ends      |
 
 ## Dependencies
 
@@ -26,6 +28,11 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
 - `@leyyo/websocket-pubsub` is a plug, not a provider: it builds on `@leyyo/pubsub` of
   leyyo/pubsub-mono (from the registry, a peer dependency), so the base package needs no pub/sub.
   `@leyyo/server-node` is a dev dependency of the providers, for their tests.
+- `@leyyo/websocket-live` is a plug too (`plugs` of `.ws(...)`): it builds on `@leyyo/server`
+  (`httpServer.dispatch`) and `@leyyo/common-http` (`virtualCallHeaders`), peer dependencies, and
+  on `@leyyo/websocket-types`. The types package has no runtime dependencies, no `packageGuard`
+  and neither Node.js nor DOM types (`"types": []`), so front ends load it; its literals are
+  registered by `@leyyo/websocket-live`.
 - Inside this repository packages resolve to their source through the `@leyyo/websocket-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
   Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.

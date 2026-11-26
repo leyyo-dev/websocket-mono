@@ -1,0 +1,10 @@
+// For the editor, x:type, ESLint and tests; builds use tsconfig.build.json. Environment-agnostic:
+// front ends use these types too, so neither Node.js nor DOM types are loaded.
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src", "test", "vitest.config.ts"],
+  "exclude": ["src/assets"]
+}

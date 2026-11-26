@@ -10,6 +10,9 @@ package and its providers. Decided on 2026-11-06.
 | `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, the handlers, the server, the suite    |
 | `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider` on the `ws` library                   |
 | `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket transport) |
+| `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubsubRelay`, broadcasts across pods (a plug)        |
+| `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down (a plug)           |
+| `workspaces/types`    | `@leyyo/websocket-types`    | the types of Live for front ends, no runtime code     |
 
 - The area is `ws` (fixed by `@leyyo/core`); the package prefix is `websocket-`.
 - Two providers that differ (prv.4.1): `ws` speaks plain WebSocket frames, Socket.IO its own
@@ -54,7 +57,9 @@ Leyyo options (`.ws(...)`), the same type for every provider:
 | `closeTimeoutMs`      | 5 000           | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                                                |
 | `credentialHeaders`   | `authorization` | the headers an `auth` message may set                                                                                                                                                                 |
 | `isAuthRequired`      | off             | until the connection authenticated, every message but `auth` and `ping` is refused (401) and nothing is sent to it; `WS_IS_AUTH_REQUIRED`                                                             |
-| `authTimeoutMs`       | 0 (none)        | a connection that has not authenticated within it is closed (1008); `WS_AUTH_TIMEOUT_MS`                                                                                                              |
+| `authTimeoutMs`       | 0 (none)        | a connection that has not authenticated within it is closed (`authCloseCode`); `WS_AUTH_TIMEOUT_MS`                                                                                                   |
+| `authCloseCode`       | 1008            | the close code of the auth deadline, the expiry and Live's call before `auth`: 1008 or 3000-4999 (4401); `WS_AUTH_CLOSE_CODE`                                                                         |
+| `plugs`               | none            | packages that take messages of their own types beside the handlers (`wsLive()`); see [Plugs](#plugs)                                                                                                  |
 | `drainTimeoutMs`      | 10 000          | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind                                       |
 
 A connection takes sends, broadcasts and room messages only once its `@OnConnect` handlers
@@ -166,19 +171,58 @@ not with one-time tickets in the URL.
   handlers passed, and each message's own `@Authenticate` decides.
 - `@OnConnect` still runs at the upgrade, before any `auth`, with the upgrade request only; it
   does not authenticate (leave `@Authenticate` off it).
-- The deadline closes with 1008 (policy violation), reason `authentication timeout`; a refused
-  `auth` does not stop it.
+- The deadline closes with `WS_AUTH_CLOSE_CODE` (1008, policy violation, by default), reason
+  `authentication timeout`; a refused `auth` does not stop it.
 - Each message's `@Authenticate` still verifies the current credentials, so a token revoked while
   the connection is open is refused from that message on. When the claims the `@OnAuthenticate`
   handlers verified (`AUTH_CLAIMS`) carry `exp` (2026-11-15), the connection is closed at that
-  time (1008, `credentials expired`), so broadcasts and room messages stop with the token; an
+  time (`WS_AUTH_CLOSE_CODE`, `credentials expired`), so broadcasts and room messages stop with the token; an
   `auth` with new credentials before it moves the time (or clears it, for credentials without an
   expiry). A refused `auth` leaves it as it was. Always on: there is no setting.
 
+## Close code of credentials
+
+`WS_AUTH_CLOSE_CODE` (`authCloseCode` of `.ws(...)`, which wins; built 2026-11-26) is the close
+code of a connection closed for its credentials: the auth deadline, the expiry and the axiom of
+Live. 1008 (policy violation) by default, so no client of today sees another code; a service may
+pick one of 3000-4999 (4401 by custom) so its clients tell a token problem from any other close.
+Any other value fails the setup (`leyyo.websocket.invalid-auth-close-code`) or the config. The
+other closes keep theirs (a failing `@OnConnect` and too many messages in flight 1008, a shutdown
+1001). Socket.IO carries no close codes: its clients only see that the connection closed.
+
+## Plugs
+
+`.ws({ plugs: [...] })` takes `WsPlug`s (built 2026-11-26): packages that take messages of their
+own types beside the handlers, like the relay is a package that carries broadcasts. A server
+without plugs runs no plug code; nothing changes for it.
+
+- A plug names its `types`; each is dotted kebab-case, not reserved, and not a handler's or another
+  plug's type (`leyyo.websocket.plug-type-taken`, `leyyo.websocket.invalid-type` at mount).
+- `mount(host)` runs in `wsServer.mount`, after the handlers were compiled and before the provider
+  starts. The host tells whether there is an `@OnAuthenticate` handler and the close code of
+  credentials, and `deliver(room, type, data, fields)` sends to the room's connections of this pod
+  that may receive (never through the relay: for what every pod hears itself).
+- A message of a plug's type reaches `receive` in the connection's context, inside the cap on
+  messages in flight, before the check of `isAuthRequired`: the plug decides what a connection
+  that has not authenticated gets. It answers through `message.answer`, as a handler's answer is
+  sent. The connection it sees carries the caller's `request` (`CALL_REQUEST`).
+- `expiryGraceMs`: when a plug gives one (the longest counts), a connection whose token expired
+  takes no new message, keeps its running ones at most that long and then closes; `0` closes at
+  once, as without plugs.
+- `close()` runs when the server closes, after the relay stopped and before the connections close.
+- `catalog` (optional, 2026-11-26): what the plug takes and sends with the JSON Schemas of their
+  data (`WsPlugCatalog`: `takes`, `sends`; a sent type with `isTopic` is one a client subscribes
+  to, `details` are facts for the documents). Plain JSON, so a document reads it from the provider
+  without the plug's package. A plug without one still has its types reported as call endpoints.
+- `WsSocket.send` and `WsConnection.send` take envelope fields (`WsSendFields`, `position` for
+  now): the ws provider writes them into the frame, Socket.IO gives them as the event's second
+  argument.
+
 ## Live (`@leyyo/websocket-live`)
 
-Decided with the user on 2026-11-26; not built yet (todo websocket-110 to websocket-116 of
-leyyo/common-mono). Live is one way of working over one socket, in two directions:
+Decided with the user on 2026-11-26 and built the same day (todo websocket-110, 112, 113, 114, 115
+and 116 of leyyo/common-mono). Live is one way of working
+over one socket, in two directions:
 
 - **Up, calls**: the client calls the service's HTTP routes through the socket.
 - **Down, events**: the service tells the client which records changed, by a catalog of event
@@ -189,21 +233,54 @@ The client only asks and only listens: the server never expects an answer to an 
 Prior art: Meteor's DDP (methods up; `added`, `changed`, `removed` down), Firestore's live
 queries, GraphQL subscriptions; AsyncAPI is the standard for the catalog.
 
+### Setup
+
+```ts
+WsLibProvider.create()
+  .ws({
+    path: '/ws',
+    plugs: [
+      wsLive({
+        calls: true,
+        events: {
+          topics: {
+            'user.record-updated': {
+              permission: { action: 'list', resource: 'app.User' },
+              isolation: ['tenant'],
+            },
+          },
+          isolationOf: () => ({ tenant: asl.find(TENANT) }),
+        },
+      }),
+    ],
+  })
+  .attach();
+```
+
+- **A plug, not a provider**: `workspaces/live`, like `@leyyo/websocket-pubsub`; it goes into
+  `plugs` of `.ws(...)` as the relay goes into `relay`, each direction on its own (`calls`,
+  `events`; neither is `leyyo.websocket.live.nothing-on`). A plug instance serves one server
+  (`leyyo.websocket.live.mounted` for a second mount).
+- Live requires an `@OnAuthenticate` handler (`leyyo.websocket.live.no-authenticate` at mount):
+  both directions run as the connection's caller.
+- Its reserved types (`http`, `subscribe`, `unsubscribe`; `resync` goes down only) are reserved
+  only on a server that plugs it in; elsewhere they stay free for handlers.
+- Its literals (`LiveMessageType`, `LiveHttpMethod`, `LiveRecordEvent`) live in
+  `@leyyo/websocket-types` and are registered by `@leyyo/websocket-live`
+  (`leyyo.websocket.LiveMessageType`, ...), the package that uses them; the base package does not
+  depend on the types package.
+
 ### Up: calls
 
-A client calls the service's HTTP routes through its open socket instead of a
-request per call: the routes, input pipeline, middleware and security of HTTP run as they are, as
-the entries of a bulk request do (`@leyyo/app-bulk`); only the transport differs. Prior art:
-the virtual requests of Sails.js (`io.socket.get('/users/1')`), the HTTP integrations of an API
-Gateway WebSocket API, the connection lifecycle of `graphql-ws`.
+A client calls the service's HTTP routes through its open socket instead of a request per call:
+the routes, input pipeline, middleware and security of HTTP run as they are, as the entries of a
+bulk request do (`@leyyo/app-bulk`); only the transport differs. Prior art: the virtual requests
+of Sails.js (`io.socket.get('/users/1')`), the HTTP integrations of an API Gateway WebSocket API,
+the connection lifecycle of `graphql-ws`.
 
-- **A plug, not a provider**: `workspaces/live`, `@leyyo/websocket-live`, like
-  `@leyyo/websocket-pubsub`; set up with `wsLive({ calls, events })` on the server's setup, each
-  direction on its own. The base package
-  does not change for it, and nothing below applies to a server without it: other WebSocket
-  services keep their behavior (the user: it must not break the other WebSocket work).
-- **The message** is the reserved type `http` in the envelope of [Messages](#messages); `id` is
-  required, so answers out of order find their call:
+- **The message** is the type `http` in the envelope of [Messages](#messages); `id` is required
+  (`InvalidLiveMessageError`, as an `error` message, otherwise), so answers out of order find
+  their call:
 
   ```jsonc
   { "type": "http", "id": "7", "data": { "method": "GET", "path": "/users/245566?expand=roles", "headers": { "accept-language": "tr" } } }
@@ -211,42 +288,46 @@ Gateway WebSocket API, the connection lifecycle of `graphql-ws`.
   ```
 
   `path` is the route as HTTP sees it, context path included, with its query; `body` is plain
-  JSON. A method whose requests carry no body here (`GET`, `HEAD`, `OPTIONS`) with a `body` is
-  answered with 400; the others follow the HTTP server's own rules. Not carried: multipart files
-  and streamed answers (SSE, NDJSON), answered with 415 and 406. The call goes through
-  `httpServer.dispatch`, so an error is the standard error body of HTTP in `data.body`, with its
-  status; the plug's own errors (a frame of another shape) are the base package's `error`
-  messages.
+  JSON. `GET`, `HEAD` and `OPTIONS` with a `body` are answered with 400
+  (`LiveBodyNotAllowedError`); a `content-type` that is not JSON (a multipart form) with 415; an
+  `accept` of a stream, or a route that answers with one (SSE, NDJSON), with 406. `dispatch` reads
+  a stream to its end where it cannot pipe it, so an endless one ends only at the server's buffer
+  timeout: streams stay on HTTP. The call goes through `httpServer.dispatch` of `@leyyo/server`,
+  so an error is the standard error body of HTTP in `data.body`, with its status. Leyyo's own
+  endpoints (under `/leyyo/` below the context path) are answered with 404, as through a bulk.
 
-- **Headers follow bulk**: an entry of bulk and a message here share one list and one check, moved
-  to `@leyyo/common-http` (todo websocket-111) instead of a copy. A message may set only the
-  allowed headers (`accept`, `accept-language`, the conditional ones, `idempotency-key`, `prefer`,
-  more by config); the headers of who the caller is and where the call comes from
-  (`authorization`, `cookie`, `dpop`, `host`, `forwarded`, `x-forwarded-*`, `caller`, the trace
-  headers, ...) never, and the same caps on their number and size. The answer keeps only the result
-  headers bulk keeps (never `Set-Cookie`).
-- **Who calls**: the connection, never the message. The credentials are those the `auth` message
-  of [Authentication](#authentication) gave (or the upgrade request's, for a client that can set
-  headers), so `@OnAuthenticate` is required with Live (a start error otherwise).
-- **No token, no connection (the user's axiom)**: with the calls on, a connection that sends `http`
-  before it authenticated is closed, and the client connects again with a token; nothing is
-  answered first. The `@Public` routes of HTTP are not reachable without a token here either: open
-  calls go over HTTP. The rest of [Authentication](#authentication) is kept as it is: the auth
-  deadline, a new `auth` before the expiry moving it (no reconnect needed), the close at `exp`, a
-  revoked token refused from the next message on (each call runs its route's `@Authenticate`).
-- **Close codes**: unchanged, 1008 with the reasons of [Authentication](#authentication). A
-  setting `WS_AUTH_CLOSE_CODE` (default 1008) lets a service close with 4401 instead, so its
-  clients tell a token problem from any other close (todo websocket-112); it is opt-in, so no
-  client of today sees another code. Socket.IO has no close codes: its clients only see the close.
-- **At the expiry**: no new message is taken, the calls running get `drainTimeoutMs`-like grace
-  (5 s by default) to answer, then the connection closes. A call whose answer is lost is sent
-  again by the client with its `idempotency-key`.
+- **Headers follow bulk**: an entry of bulk and a message here share one list and one check,
+  `virtualCallHeaders` of `@leyyo/common-http`. A message may set only the headers of
+  `WS_LIVE_CALL_HEADERS` (`accept`, `accept-language`, the conditional ones, `idempotency-key`,
+  `prefer`; `WS_LIVE_CALL_DENIED_HEADERS` adds refused ones); the headers of who the caller is and
+  where the call comes from (`authorization`, `cookie`, `dpop`, `host`, `forwarded`,
+  `x-forwarded-*`, `caller`, the trace headers, ...) never (a list naming one fails the mount,
+  `leyyo.websocket.live.header-not-allowable`), and the same caps on their number and size
+  (`WS_LIVE_CALL_MAX_HEADERS`, `WS_LIVE_CALL_MAX_HEADER_BYTES`; 431). The answer keeps only the
+  result headers bulk keeps (never `Set-Cookie`), in lower case.
+- **Who calls**: the connection, never the message. The call gets the connection's request
+  headers (the upgrade's, with the credentials its `auth` message gave), without those of the
+  upgrade itself (`upgrade`, `sec-websocket-*`, `origin`, ...) and with the upgrade's cookies
+  only as `WS_LIVE_INHERITED_COOKIES` names them (none by default: the connection authenticates
+  with `auth`, never with cookies).
+- **No token, no connection (the user's axiom)**: a connection that sends `http` before an `auth`
+  message passed (`isAuthenticated`) is closed (`WS_AUTH_CLOSE_CODE`, reason
+  `unauthenticated call`), and the client connects again with a token; nothing is answered first.
+  A client that set `Authorization` on its upgrade still sends `auth` once. The `@Public` routes
+  of HTTP are not reachable without a token here either: open calls go over HTTP. The rest of
+  [Authentication](#authentication) is kept as it is: the auth deadline, a new `auth` before the
+  expiry moving it, the close at `exp`, a revoked token refused from the next message on (each call
+  runs its route's `@Authenticate`).
+- **At the expiry**: no new message is taken, the calls running get `WS_LIVE_EXPIRY_GRACE_MS`
+  (5 s by default) to answer, then the connection closes (`WS_AUTH_CLOSE_CODE`,
+  `credentials expired`); the base server does it for a plug's `expiryGraceMs`, only with the
+  calls on. A call whose answer is lost is sent again by the client with its `idempotency-key`.
 - **Limits**: every message is a call for the rate limits (a limiter on a route counts it, as it
   counts a bulk entry), the cap on handlers in flight of a connection applies, and a frame is at
   most `maxPayloadBytes`.
-- **Correlation**: each message gets a correlation id of its own (a connection lives for hours);
-  the connection's id is in the call fields (`connectionId` of `wsCall`), so the log lines of one
-  connection are still found together.
+- **Correlation**: each message gets a correlation id of its own (a connection lives for hours),
+  sent to the route in the correlation header; the connection's id is in the call fields of the
+  message (`connectionId` of `wsCall`). The route's own context is opened by `dispatch`.
 - **Not through the gateway**: what the gateway does per route (its rate limits, address lists,
   access logs) does not see these calls; a service that relies on it must do it in its own
   middleware. The README says so.
@@ -259,39 +340,86 @@ Gateway WebSocket API, the connection lifecycle of `graphql-ws`.
   No list of the changed fields either: it would name a field the receiver may not see.
 
   ```jsonc
-  { "type": "user.record-updated", "data": { "id": "245566", "revision": 8 }, "position": "..." }
+  {
+    "type": "user.record-updated",
+    "data": { "id": "245566", "revision": 8 },
+    "position": "8@245566",
+  }
   ```
 
 - **The names are the entity's**: the lifecycle topics of leyyo/entity-mono,
   `{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-recovered`,
   `.record-removed` (`entityNames.eventTopic`), so an event has one name on the broker and on the
   socket. A service may add topics of its own of the same form (`nam.9`: `<domain>.<event>`, past
-  tense). The events come from the outbox through the hub (`hub.need`, every pod, as each pod
-  has its own connections); the plug does not import `@leyyo/entity`.
+  tense). Only the topics declared on the plug are needed from the hub
+  (`hub.need('websocket', topic)`, mode `broadcast`: every pod, as each pod has its own
+  connections) and may be subscribed. The plug does not import `@leyyo/entity`: it reads the data
+  of an entity event (`EntityEventData` of its outbox): `id` (text, or a number taken as text),
+  `revision` (a whole number) and `isolation` (the record's isolation values by name). An event
+  of another shape, or without a value of the topic's isolation, is dropped (debug log).
 - **What the client does with them**: drop the record on `record-removed` or `record-trashed`;
   on `record-updated`, fetch it again when it is on screen and the revision is newer than its own;
   on `record-created`, fetch it or the list when it fits the list on screen. An event whose
   revision is not newer than the client's is skipped, so events out of order do no harm. A client
   may join the events of one record in a short window into one fetch.
-- **Subscribe, never everything**: the client names the types it wants,
-  `{ type: 'subscribe', id, data: { topics: [...], since? } }`, and may `unsubscribe`. A
-  subscription is a room per topic and isolation (the tenant of the connection), so a connection
-  gets only its own tenant's events. A subscription is allowed only to a connection whose caller
-  may read the entity (its permission to list it); others are refused with 403, and an event of a
-  record the caller may not read is still told only by its id, which the call then refuses.
+- **Subscribe, never everything**: the client names the topics it wants,
+  `{ type: 'subscribe', id, data: { topics: [...], since? } }`, and may `unsubscribe`
+  (`{ topics }`); both answer `{ topics }`. All topics of one `subscribe` are taken, or none. A
+  subscription is a room per topic and isolation (`live:<topic>#tenant=t1`), so a connection gets
+  only its own tenant's events: a topic declares its isolation names, and `isolationOf` of the
+  plug reads the caller's values in the connection's context (an isolated topic without it is
+  `leyyo.websocket.live.no-isolation-reader`). Each topic declares the permission a subscriber
+  needs (`{ action, resource }`), asked of `permissionCheck.has` of `@leyyo/core` in the
+  connection's context (the permissions its `@OnAuthenticate` handlers loaded); a caller without
+  it, or without a value of the topic's isolation, is refused with 403
+  (`LiveSubscriptionForbiddenError`); an undeclared topic with 404 (`LiveTopicNotFoundError`); a
+  connection that has not authenticated with 401 (`UnauthenticatedConnectionError`). Without a
+  security hook every caller may, as everywhere in Leyyo. An event of a record the caller may not
+  read is still told only by its id, which the call then refuses.
 - **No silent gaps**: a socket and the relay deliver at most once, so an event sent while a client
-  was away is lost unless it asks. Every event carries a `position`; a client that connects again
-  subscribes with `since`, the last position it saw. The server sends the events after it from a
-  short buffer per room, or `resync` when the buffer no longer reaches back so far; the client
-  then loads its screen again. The buffer is a cache (`g:cas.1.3`): losing it costs a `resync`,
-  never a wrong state.
-- **The catalog**: the types a service sends live are declared on the plug, listed in the
-  service's manifest and in an AsyncAPI document next to its OpenAPI (leyyo/doc-mono); the shape
-  of `data` and the literal list of the types are in a types package front ends load (`ng.14`),
-  so the front end builds its listeners from that list (websocket-9 is the same contract for the
-  plain messages).
-- **Pushing nothing else**: events are the only messages the plug sends unasked; answers to calls
-  go with `replyTo`. `send`, `broadcast` and `toRoom` of the server stay as they are.
+  was away is lost unless it asks. Every event carries a `position` (opaque; today
+  `<revision>@<id>`, which every pod derives alike from the event); a client that connects again
+  subscribes with `since`, the last position it saw: one for every topic, or one per topic
+  (`{ "user.record-updated": "8@245566" }`). The server answers, then sends the events after it
+  from a short buffer per room, or `resync` (`{ topic }`) when the buffer no longer has it; the
+  client then loads its screen again. The buffer is memory per pod, bounded by count
+  (`WS_LIVE_BUFFER_SIZE`, 100 per room) and age (`WS_LIVE_BUFFER_MS`, 2 minutes); every pod hears
+  the same events, so a client may resume on any pod. It is a cache (`g:cas.1.3`): losing it costs
+  a `resync`, never a wrong state. An event a room heard already (the same position, a broker
+  delivering again) is not sent again. The answer, the replay and joining the room run with nothing
+  in between, so no event is lost or doubled at that moment. Pods may hear the events of different
+  records in a different order, so a resume on another pod may send an event again or, rarely,
+  miss one that came near `since`; the revision tells the client which events are news.
+- **The catalog** (websocket-115, 2026-11-26): the types a service sends live are declared on the
+  plug (its `topics`), and `wsLive(...)` gives them as its `catalog` (`WsPlugCatalog` of the base
+  package): the messages it takes (`http`, `subscribe`, `unsubscribe`, with their answers) and
+  sends (each topic with `isTopic` and its `permission` and `isolation` in `details`, and
+  `resync`), their data as JSON Schemas written after `@leyyo/websocket-types`. The AsyncAPI
+  document of `@leyyo/doc-asyncapi` (leyyo/doc-mono) reads it from `plugs` of the `ws` provider
+  in the provider registry of `@leyyo/core`, as it reads the provider's `path` and `library`; the
+  server reports the types and topics as call endpoints ([Call endpoints](#call-endpoints)).
+  Neither repository imports the other and the core is unchanged. The shapes of the messages and
+  the literal lists are in `@leyyo/websocket-types` (types only, no runtime dependencies), which
+  front ends load (`ng.14`). The types have no runtime form, so the schemas are written by hand
+  next to them and kept in step on review.
+- **Pushing nothing else**: events and `resync` are the only messages the plug sends unasked;
+  answers to calls go with `replyTo`. `send`, `broadcast` and `toRoom` of the server stay as they
+  are.
+
+### Settings
+
+`LiveConfig` (`WS_LIVE_*`; lists separated by `;`):
+
+| Key                             | Default          | Meaning                                              |
+| ------------------------------- | ---------------- | ---------------------------------------------------- |
+| `WS_LIVE_CALL_HEADERS`          | the list of bulk | the headers a call may set itself                    |
+| `WS_LIVE_CALL_DENIED_HEADERS`   | none             | more headers no call may set                         |
+| `WS_LIVE_CALL_MAX_HEADERS`      | 20               | the most headers of a call (431)                     |
+| `WS_LIVE_CALL_MAX_HEADER_BYTES` | 8192             | the most bytes of a call's headers (431)             |
+| `WS_LIVE_INHERITED_COOKIES`     | none             | the upgrade's cookies the calls get, by name         |
+| `WS_LIVE_EXPIRY_GRACE_MS`       | 5000             | the grace of the running calls at the token's expiry |
+| `WS_LIVE_BUFFER_SIZE`           | 100              | the most events of a room the buffer keeps           |
+| `WS_LIVE_BUFFER_MS`             | 120000           | how long the buffer keeps an event; `0` keeps none   |
 
 ## Sending
 
@@ -347,10 +475,15 @@ the close handshakes before it cuts the rest. The handler waits share one bound,
   type in `method`, as `hooks.md` defines `method` for a WebSocket event. It is observed with the
   first message of the type that reaches its handler.
 
+- The types of the plugs (Live's `http`, `subscribe`, `unsubscribe`), the same way: observed with
+  the first message of the type that reaches the plug (2026-11-26).
+- The topics of the plugs (`isTopic` in their catalog, Live's declared topics), the same way:
+  a client subscribes to them, so the server serves them; observed with the first event delivered.
+
 All are declared when the server mounts, before the provider starts; marking one used is one
 boolean write per connection or message. A type no handler takes is not reported (it comes from
-the client), nor are the types the server sends out (`send`, `broadcast`, `toRoom`): role `server`
-is what it serves. Metadata only: counts and durations are in `wsMetrics`. There is no client in
+the client), nor are the other types the server sends out (`send`, `broadcast`, `toRoom`, a plug's
+notices such as `resync`): role `server` is what it serves. Metadata only: counts and durations are in `wsMetrics`. There is no client in
 this repository (the tests use the libraries' own clients), so nothing is reported with the
 `client` role.
 

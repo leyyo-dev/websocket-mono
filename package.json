@@ -22,10 +22,12 @@
   },
   "type": "module",
   "workspaces": [
+    "workspaces/types",
     "workspaces/base",
     "workspaces/ws",
     "workspaces/socketio",
-    "workspaces/pubsub"
+    "workspaces/pubsub",
+    "workspaces/live"
   ],
   "engines": {
     "node": ">=24"

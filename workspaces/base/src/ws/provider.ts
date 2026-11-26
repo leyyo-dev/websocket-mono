@@ -2,8 +2,9 @@ import type { IncomingMessage } from 'node:http';
 import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { PublicError } from '@leyyo/core';
 import type { HttpServerProvider } from '@leyyo/server';
-import { WsConfig } from '../config/ws.config.ts';
+import { closeCodeCheck, WsConfig } from '../config/ws.config.ts';
 import { originCheck } from '@leyyo/server';
+import type { WsPlug } from './plug.ts';
 
 /** The upgrade request a connection came in with, whatever the library. */
 export interface WsHandshake {
@@ -39,10 +40,19 @@ export interface WsInbound {
   readonly answer?: (answer: WsAnswer) => void;
 }
 
+/**
+ * More fields of a message the server sends unasked, beside `type` and `data`: `position`, the
+ * place of a live event of `@leyyo/websocket-live` in its stream. The `ws` provider writes them
+ * into the frame; Socket.IO gives them as a second argument of the event.
+ */
+export interface WsSendFields {
+  readonly position?: string;
+}
+
 /** One open socket of a provider, as the server drives it. */
 export interface WsSocket {
-  /** Sends a message the client did not ask for. */
-  send(type: string, data: unknown): void;
+  /** Sends a message the client did not ask for, with more fields of its envelope when given. */
+  send(type: string, data: unknown, fields?: WsSendFields): void;
   /** Closes the socket; 1000 (normal) by default. */
   close(code?: number, reason?: string): void;
 }
@@ -66,6 +76,11 @@ export interface WsOptions {
    * `@leyyo/websocket-pubsub`; without one they reach this pod's connections only.
    */
   readonly relay?: WsRelay;
+  /**
+   * Packages that take messages of their own types beside the handlers, e.g. `wsLive()` of
+   * `@leyyo/websocket-live`; none by default, and a server without them works as it did.
+   */
+  readonly plugs?: readonly WsPlug[];
   /** Below the HTTP server's context path; `/ws` by default. */
   readonly path?: string;
   /** The largest message; 1 MB by default. A larger one closes the connection (1009). */
@@ -96,6 +111,14 @@ export interface WsOptions {
    * `WS_IS_AUTH_REQUIRED`, off by default; this option wins over it.
    */
   readonly isAuthRequired?: boolean;
+  /**
+   * The close code of a connection closed for its credentials: the auth deadline, the expiry of
+   * its token, a call of `@leyyo/websocket-live` before it authenticated. 1008 (policy violation)
+   * or a code of 3000-4999 (4401, so a client tells a token problem from any other close);
+   * `WS_AUTH_CLOSE_CODE`, 1008 by default; this option wins over it. Socket.IO carries no close
+   * codes.
+   */
+  readonly authCloseCode?: number;
   /**
    * Whether the context fields of the upgrade's W3C `baggage` header are taken into the
    * connection (`propagation.fromInbound`). The transport's own setting wins; without one
@@ -207,6 +230,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly credentialHeaders: readonly string[];
   /** Carries broadcasts and rooms to every pod; `undefined` keeps them on this pod. */
   readonly relay: WsRelay | undefined;
+  /** The plugs of the server (`plugs`), in their order. */
+  readonly plugs: readonly WsPlug[];
   /**
    * Whether the upgrade's `baggage` header is read into the connection, as the setup said;
    * `undefined` leaves it to `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`.
@@ -223,10 +248,12 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   private readonly _origins: ReadonlySet<string> | undefined;
   private readonly _authTimeoutMs: number | undefined;
   private readonly _isAuthRequired: boolean | undefined;
+  private readonly _authCloseCode: number | undefined;
 
   /**
    * Takes the technology, the name and the options every WebSocket server shares.
-   * @throws {DeveloperError} `leyyo.websocket.invalid-path`, `leyyo.websocket.invalid-auth-timeout`.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-path`, `leyyo.websocket.invalid-auth-timeout`,
+   * `leyyo.websocket.invalid-auth-close-code`.
    */
   protected constructor(tech: string, name: string | undefined, options: WsOptions = {}) {
     super(tech, name);
@@ -256,6 +283,19 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       );
     }
     this._authTimeoutMs = timeout;
+    const code = options.authCloseCode;
+    if (code !== undefined && !closeCodeCheck.isAuthCode(code)) {
+      throw new DeveloperError(
+        'leyyo.websocket.invalid-auth-close-code',
+        `The close code of a credentials problem is 1008 or one of 3000-4999, not ${String(code)}`,
+        {
+          authCloseCode: code,
+          hint: 'A connection closed for its credentials (the auth deadline, the expiry) gets 1008 (policy violation) by default; a service may pick a code of the range WebSocket leaves to applications instead, such as 4401.',
+          fix: 'Give 1008 or a code of 3000-4999: WsLibProvider.create().ws({ authCloseCode: 4401 }).attach(), or leave it out for WS_AUTH_CLOSE_CODE.',
+        },
+      );
+    }
+    this._authCloseCode = code;
     this._isAuthRequired = options.isAuthRequired;
     this.maxPayloadBytes = options.maxPayloadBytes ?? 1_048_576;
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
@@ -263,6 +303,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       h.toLowerCase(),
     );
     this.relay = options.relay;
+    this.plugs = [...(options.plugs ?? [])];
     this.isBaggageTrusted = options.isBaggageTrusted;
     this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 4_194_304;
@@ -286,6 +327,14 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
    */
   get isAuthRequired(): boolean {
     return this._isAuthRequired ?? (config.isLoaded && config.get(WsConfig).isAuthRequired);
+  }
+
+  /**
+   * The close code of a connection closed for its credentials: the setup's `authCloseCode`, else
+   * `WS_AUTH_CLOSE_CODE`, else 1008.
+   */
+  get authCloseCode(): number {
+    return this._authCloseCode ?? (config.isLoaded ? config.get(WsConfig).authCloseCode : 1008);
   }
 
   /**

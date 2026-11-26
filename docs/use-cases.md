@@ -391,6 +391,132 @@ their DTOs in a types package that the server and the front end share; and
 
 **websocket-u28**
 
+## Calling the routes through the socket (2026-11-26)
+
+**Situation.** A dashboard keeps one WebSocket open for hours and calls a dozen routes a minute.
+Each HTTP request pays its headers, its TLS round trips behind some proxies and its token check
+again; the team would rather send the calls through the socket it already has, without writing
+every route a second time as a message handler.
+
+**In NestJS.** A gateway handler is a different thing from a controller route: the same use case
+is written twice (a `@SubscribeMessage` and a `@Get`), with its own pipes and guards on each, or
+the client keeps both a socket and an HTTP client.
+
+**What Leyyo offers.** `wsLive({ calls: true })` of `@leyyo/websocket-live`, a plug of the server:
+the `http` message runs a route through `httpServer.dispatch`, so its input pipeline, middleware,
+security and rate limiters run as for a request; the answer is `{ status, headers, body }` with
+`replyTo`.
+
+```ts
+WsLibProvider.create()
+  .ws({ path: '/ws', plugs: [wsLive({ calls: true })] })
+  .attach();
+// client: { "type": "http", "id": "7", "data": { "method": "GET", "path": "/orders-api/users/7" } }
+```
+
+**What it brings.**
+
+- One route, two transports; nothing is written twice.
+- The caller is the connection (its `auth` message), never the message: a message may set only
+  the allowed headers, the rules of a bulk entry (`virtualCallHeaders`).
+- A connection that calls before it authenticated is closed (no token, no connection), and at the
+  token's expiry the running calls get a short grace before the close.
+
+**Why it is shaped this way.** A plug and not a change of the base package, so a WebSocket service
+that does not use it behaves as before. Streams and files stay on HTTP: an answer through the
+socket is one message (406, 415).
+
+**websocket-u147** websocket-t127, websocket-t128, websocket-t129, websocket-t134
+
+## Records that changed, told to the screens that show them (2026-11-26)
+
+**Situation.** Several users look at the same list of customers. When one edits a record, the
+others should see it without polling, but a push must never leak a field or a tenant's record to
+someone who may not see it.
+
+**In NestJS.** The application writes it: a gateway, an event listener per entity, rooms per
+tenant, and a filter per receiver of what each one may see.
+
+**What Leyyo offers.** `wsLive({ events })`: the lifecycle topics of an entity
+(`user.record-updated`, ...) come from the hub on every pod; a client subscribes to declared
+topics, a room per topic and tenant, refused with 403 when its caller may not list the entity
+(`permissionCheck`). The event is thin, `{ id, revision }`; the client fetches the record with a
+call, whose route applies the record and field rules.
+
+```ts
+wsLive({
+  events: {
+    topics: {
+      'user.record-updated': {
+        permission: { action: 'list', resource: 'app.User' },
+        isolation: ['tenant'],
+      },
+    },
+    isolationOf: () => ({ tenant: asl.find(TENANT) }),
+  },
+});
+```
+
+**What it brings.**
+
+- No polling, and no filtering per receiver: an event leaks nothing a call would not show.
+- One name of an event on the broker and on the socket.
+- The plug needs no import of `@leyyo/entity`.
+
+**Why it is shaped this way.** A list of changed fields would name a field the receiver may not
+see, so the event carries none; the revision lets the client skip events out of order.
+
+**websocket-u148** websocket-t130, websocket-t131, websocket-t133
+
+## Catching up after a reconnect (2026-11-26)
+
+**Situation.** A phone loses its network for twenty seconds in a lift. When it connects again, the
+screen must not stay silently out of date.
+
+**In NestJS.** Nothing is built in; Socket.IO's connection state recovery replays packets only on
+the same server and adapter.
+
+**What Leyyo offers.** Every live event carries a `position`; `subscribe` with `since` replays the
+events after it from a short buffer per room (`WS_LIVE_BUFFER_SIZE`, `WS_LIVE_BUFFER_MS`), on any
+pod, or sends `resync` when the buffer no longer reaches back, and the client loads its screen
+again. The front end takes the shapes from `@leyyo/websocket-types`.
+
+**What it brings.**
+
+- No silent gaps: either the missed events or a `resync`.
+- The buffer is a cache: losing it (a pod restart) only costs a `resync`.
+
+**Why it is shaped this way.** Every pod hears the same events, so each keeps its own buffer and a
+client may resume anywhere; a store shared between pods would add a dependency to save a reload.
+
+**websocket-u149** websocket-t126, websocket-t132, websocket-t121, websocket-t122
+
+## The catalog of live events, in the documents and the endpoints (2026-11-26)
+
+**Situation.** A front-end team builds on the live events of a service: which topics exist, who may
+subscribe, what an event and a subscription look like. They should not read the service's code to
+find out, and the central application should see that the service serves those topics.
+
+**In NestJS.** A gateway's events are declared nowhere a tool reads; nestjs-asyncapi (a community
+package) needs `@AsyncApiPub` / `@AsyncApiSub` next to every one, written a second time.
+
+**What Leyyo offers.** `wsLive(...)` gives its `catalog`: the messages it takes (`http`,
+`subscribe`, `unsubscribe`) and sends (every declared topic, `resync`) with the JSON Schemas of
+`@leyyo/websocket-types`, each topic with its permission and isolation. The AsyncAPI document of
+`@leyyo/doc-asyncapi` writes them on the server's `ws` channel, with the `auth` message, and the
+server reports the plug's types and topics as call endpoints of its path.
+
+**What it brings.**
+
+- One declaration, the topics on the plug, feeds the subscription checks, the document and the hub.
+- A front end sees each topic's permission and isolation before it subscribes.
+
+**Why it is shaped this way.** The catalog is plain JSON on the plug, which the `ws` provider holds,
+so leyyo/doc-mono reads it from the provider registry without importing Live, and Live never
+imports the documents.
+
+**websocket-u152** websocket-t150, websocket-t151, doc-t118, doc-t119
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story

@@ -185,8 +185,13 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
     };
     const session = sessions.open(
       {
-        send: (type, data) => {
-          send({ type, data });
+        send: (type, data, fields) => {
+          // More fields of the envelope (a live event's `position`) after the message's own.
+          send(
+            fields?.position === undefined
+              ? { type, data }
+              : { type, data, position: fields.position },
+          );
         },
         close: (code, reason) => {
           client.close(code ?? 1000, reason);

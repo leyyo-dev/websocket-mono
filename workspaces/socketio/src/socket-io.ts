@@ -115,14 +115,19 @@ export class SocketIoProvider extends WsProvider<Server> {
   private _accept(socket: Socket, sessions: WsSessions): void {
     const session = sessions.open(
       {
-        send: (type, data) => {
+        send: (type, data, fields) => {
           // The bytes waiting on the connection's socket (only the websocket transport is served):
           // a client that reads slower than it is sent to is disconnected, never buffered without end.
           if (socket.request.socket.writableLength > this.maxBufferedBytes) {
             socket.disconnect(true);
             return;
           }
-          socket.emit(type, data);
+          // More fields of the envelope (a live event's `position`) as a second argument.
+          if (fields?.position === undefined) {
+            socket.emit(type, data);
+          } else {
+            socket.emit(type, data, { position: fields.position });
+          }
         },
         close: () => {
           socket.disconnect(true);

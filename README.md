@@ -37,6 +37,10 @@ Workspaces (each versions on its own):
 - `workspaces/socketio`: `@leyyo/websocket-socketio`, the provider on Socket.IO (`x-be-component`).
 - `workspaces/pubsub`: `@leyyo/websocket-pubsub`, the relay that carries broadcasts and room
   messages to every pod over `@leyyo/pubsub` (`x-be-component`).
+- `workspaces/live`: `@leyyo/websocket-live`, Live: calls of the HTTP routes up through the
+  socket and record events down to the connections that subscribed (`x-be-component`).
+- `workspaces/types`: `@leyyo/websocket-types`, the types of Live for front ends, without runtime
+  code (`x-js-component`).
 
 ## Commands
 

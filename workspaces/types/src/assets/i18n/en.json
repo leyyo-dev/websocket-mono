@@ -1,0 +1,24 @@
+{
+  "leyyo.websocket.LiveHttpMethod": {
+    "GET": "Get",
+    "HEAD": "Head",
+    "OPTIONS": "Options",
+    "POST": "Post",
+    "PUT": "Put",
+    "PATCH": "Patch",
+    "DELETE": "Delete"
+  },
+  "leyyo.websocket.LiveMessageType": {
+    "http": "Call",
+    "subscribe": "Subscribe",
+    "unsubscribe": "Unsubscribe",
+    "resync": "Load again"
+  },
+  "leyyo.websocket.LiveRecordEvent": {
+    "record-created": "Record created",
+    "record-updated": "Record updated",
+    "record-trashed": "Record trashed",
+    "record-recovered": "Record recovered",
+    "record-removed": "Record removed"
+  }
+}
