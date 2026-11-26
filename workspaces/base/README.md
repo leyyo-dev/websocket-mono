@@ -291,7 +291,7 @@ accepted (`pt` by default, `pt-BR` with texts of their own once `@leyyo/i18n-loc
 An answer names the locale of its texts in `language` (`{ data, language }`, `{ error, language }`;
 a frame of the ws provider carries it next to `data`), by the rule every Leyyo transport follows
 for `Content-Language`: only when the answer carries such texts, an error whose message the error
-texts wrote (the process has error texts, the error is not a hidden `InternalError`) or data of a
+texts wrote (the process has error texts, the error is not the hidden `leyyo.core.InternalError`, `HIDDEN_ERROR_NAME` of `@leyyo/core`) or data of a
 message whose middleware set a language (`callLanguage.given`); a message whose caller asked for
 nothing the service speaks gets none. An error sent unasked (a message without `id`) carries
 none. A type no handler takes runs the
@@ -341,7 +341,7 @@ for the `ws` context), connections that must authenticate first (`isAuthRequired
 (`leyyo.websocket.handler.unsecured`, also written to `.TODO.md` on a developer machine). In
 production and staging (`DEPLOY_ENV`, else `NODE_ENV`; an unstated environment is production) such
 a handler is closed: its messages are answered with a developer error
-(`leyyo.websocket.unsecured-handler`, a hidden `InternalError` to the client; an `error` frame for
+(`leyyo.websocket.unsecured-handler`, the hidden `leyyo.core.InternalError` to the client; an `error` frame for
 a message without `id`) and the log names it. `WS_SHOULD_CLOSE_UNSECURED_HANDLERS=false` (on by
 default) keeps it open there too, with the warning only;
 `@Suppress('leyyo.websocket.handler.unsecured', reason)` on the handler silences the warning and

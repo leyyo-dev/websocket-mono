@@ -90,7 +90,7 @@ params } }`, with `language` when the answer names one.
 `language` is WebSocket's `Content-Language` (2026-11-16; before, no answer named its language),
 by the rule every Leyyo transport follows: it names the locale of the texts an answer carries
 (`callLanguage.locale`) and is given only when there are such texts: an error whose message the
-error texts wrote (the process has error texts, the error is not a hidden `InternalError`), or data
+error texts wrote (the process has error texts, the error is not the hidden `leyyo.core.InternalError`), or data
 of a message whose middleware set a language of its own (`callLanguage.given`). It is read in the
 context the texts were written in (the message's fork). An `error` frame the ws provider sends for
 a frame it cannot read names the default locale when there are error texts; an error sent unasked

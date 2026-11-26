@@ -24,6 +24,7 @@ import {
   Injectable,
   type HandlerResult,
   healthChecks,
+  HIDDEN_ERROR_NAME,
   type InvokeResult,
   logger,
   OnDrain,
@@ -1433,13 +1434,13 @@ function readLanguage(): AnswerLanguage {
 /**
  * An answer with the locale of its texts (`language`), by the rule every Leyyo transport follows
  * for `Content-Language`: an error whose message the error texts wrote (the process has error
- * texts and the error is not a hidden `InternalError`), or data of a call that set a language of
+ * texts and the error is not the hidden `leyyo.core.InternalError`), or data of a call that set a language of
  * its own; none otherwise.
  */
 function withLanguage(answer: WsAnswer, call: AnswerLanguage): WsAnswer {
   const isNamed =
     'error' in answer
-      ? errorTexts.source !== undefined && answer.error.name !== 'InternalError'
+      ? errorTexts.source !== undefined && answer.error.name !== HIDDEN_ERROR_NAME
       : call.given !== undefined;
   return isNamed ? { ...answer, language: call.locale } : answer;
 }

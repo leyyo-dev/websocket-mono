@@ -1,7 +1,7 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { config, Output, provider } from '@leyyo/core';
+import { config, HIDDEN_ERROR_NAME, Output, provider } from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnAuthenticate,
@@ -138,7 +138,7 @@ describe('answers that cannot be sent', () => {
     });
     assert.equal(answers.length, 2);
     testMatch.same(answers[0], { data: 'created' });
-    testMatch.like(answers[1], { error: { name: 'InternalError' } });
+    testMatch.like(answers[1], { error: { name: HIDDEN_ERROR_NAME } });
   });
 
   test('[websocket-t69] a socket that fails to send never ends the process; the next messages go on', async () => {

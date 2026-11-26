@@ -7,6 +7,7 @@ import {
   defineCheck,
   developerTodos,
   developerWarnings,
+  HIDDEN_ERROR_NAME,
   Output,
   provider,
   registry,
@@ -146,13 +147,13 @@ describe('handlers without security', () => {
       const session = await serve(env);
       const refused = await ask(session, 'shop.open');
       assert.ok('error' in refused);
-      testMatch.like(refused.error, { name: 'InternalError' });
+      testMatch.like(refused.error, { name: HIDDEN_ERROR_NAME });
       // Without an answer asked for, the error comes as an `error` frame.
       session.receive({ type: 'shop.open', data: undefined });
       await vi.waitFor(() => {
         assert.equal(frames.length, 1);
       });
-      testMatch.like(frames[0], { type: 'error', data: { name: 'InternalError' } });
+      testMatch.like(frames[0], { type: 'error', data: { name: HIDDEN_ERROR_NAME } });
       testMatch.same(await ask(session, 'shop.secured'), { data: 'secured' });
       testMatch.same(await ask(session, 'stock.list'), { data: 'stock' });
       testMatch.same(await ask(session, 'probe.check'), { data: 'ok' });
