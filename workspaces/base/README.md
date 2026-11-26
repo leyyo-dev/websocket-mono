@@ -190,7 +190,7 @@ class OrderSocketClient implements WsContractSocket<OrderSocketContract> {
       this._waiting.set(id, (frame) => {
         this._waiting.delete(id);
         if (frame.type === 'error') {
-          reject(frame.data as WsErrorData); // told apart by `name`
+          reject(frame.data as WsErrorData); // told apart by `name`; `status` as over HTTP
         } else {
           resolve(frame.data as WsOutput<OrderSocketContract, T>);
         }

@@ -16,6 +16,7 @@ export type {
   WsContractSocket,
   WsDownFrame,
   WsErrorData,
+  WsErrorItem,
   WsErrorFrame,
   WsInput,
   WsInputArgs,

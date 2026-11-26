@@ -108,11 +108,29 @@ export interface WsReplyFrame<T extends string = string, D = unknown> {
   language?: string;
 }
 
-/** What an `error` frame carries: the FQN of the error class, its message and its params. */
-export interface WsErrorData {
+/** One error of an `error` frame: the FQN of its class, its message and its params. */
+export interface WsErrorItem {
   name: string;
   message: string;
+  /** Its params; the error's own `$` params never travel. */
   params?: Record<string, unknown>;
+}
+
+/**
+ * What an `error` frame carries: the error answer of `@leyyo/core` (`ErrorResponse`), the same
+ * body as over HTTP. Errors are told apart by `name` only.
+ */
+export interface WsErrorData extends WsErrorItem {
+  /** The errors of a refusal of several (a `ValidationError`'s fields), one level. */
+  items?: WsErrorItem[];
+  /** The status the answer would have over HTTP (400-599); missing from an older server. */
+  status?: number;
+  /** When the answer was made, UTC epoch milliseconds. */
+  time?: number;
+  /** The correlation id of the call. */
+  correlation?: string;
+  /** The services the error went through, when the server shows them. */
+  services?: string[];
 }
 
 /**
