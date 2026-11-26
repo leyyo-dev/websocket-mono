@@ -200,6 +200,8 @@ class SuiteSocket {
         user: ctx.get(CALL_REQUEST).query['user'],
         header: ctx.get(CALL_REQUEST).headers['x-suite'],
         authorization: ctx.get(CALL_REQUEST).headers['authorization'],
+        ip: ctx.get(CALL_REQUEST).ip,
+        peer: ctx.get(CALL_REQUEST).peer,
         isInAsl: asl.find(CALL_REQUEST) !== undefined,
       },
     };
@@ -297,6 +299,20 @@ export function wsSuite(
         data: { request: Record<string, unknown> };
       };
       testMatch.like(answer.data.request, { user: 'ada', header: 'yes', isInAsl: false });
+      client.close();
+    });
+
+    test(`[websocket-t169] the peer is the socket's address; a client's X-Forwarded-For never changes it`, async () => {
+      const client = await open('ada', {
+        'x-forwarded-for': '203.0.113.7',
+        'x-real-ip': '203.0.113.7',
+      });
+      const answer = (await client.request('trace.read', {})) as {
+        data: { request: { ip?: string; peer?: string } };
+      };
+      const { ip, peer } = answer.data.request;
+      assert.match(peer ?? '', /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/);
+      assert.equal(ip, peer);
       client.close();
     });
 

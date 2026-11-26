@@ -284,6 +284,11 @@ Either needs an `@OnAuthenticate` handler (`leyyo.websocket.no-authenticate` at 
 connection (1008); until the `@OnConnect` handlers passed, no send, broadcast or room message
 reaches the connection.
 
+The upgrade request is the caller's request of every message (`CALL_REQUEST` of `@leyyo/core`):
+its headers, its query and the socket's address as both `ip` and `peer`. A client's
+`X-Forwarded-For` never changes `peer`, which `@leyyo/caller-ip` (rate limits `by: 'ip'`, address
+lists, geo) and the trusted gateways of `@leyyo/caller-gateway` read.
+
 The caller middleware run for each message too:
 `@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
 upgrade request, so the errors of a handler come in it: the tag the language policy of leyyo/core

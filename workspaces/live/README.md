@@ -88,7 +88,8 @@ call and subscription runs as the connection's caller, who authenticates with th
   message. A message may set only the headers of `WS_LIVE_CALL_HEADERS` (`virtualCallHeaders` of
   `@leyyo/common-http`, the rules of a bulk entry); never `authorization`, `cookie`, `host`, the
   forwarding or trace headers. The upgrade's cookies reach a call only by
-  `WS_LIVE_INHERITED_COOKIES`.
+  `WS_LIVE_INHERITED_COOKIES`. The call's `ip` and `peer` are the upgrade socket's address, so
+  the routes' address checks (`@leyyo/caller-ip`) see the connection as on HTTP.
 - Refused before the route: `GET`, `HEAD`, `OPTIONS` with a body (400,
   `LiveBodyNotAllowedError`); a `content-type` that is not JSON, such as a multipart form (415);
   an `accept` of a stream (406); headers not allowed (400) or too many or too large (431);

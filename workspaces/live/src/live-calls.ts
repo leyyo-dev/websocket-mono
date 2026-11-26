@@ -223,6 +223,7 @@ export class LiveCalls {
         body: request.body,
         files: {},
         ...(connection.handshake.ip === undefined ? {} : { ip: connection.handshake.ip }),
+        ...(connection.handshake.peer === undefined ? {} : { peer: connection.handshake.peer }),
       });
       if (reply.stream !== undefined || this._isStream(reply.contentType)) {
         // An answer through the socket is one message: the handler's items are stopped (dispatch

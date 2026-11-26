@@ -13,8 +13,14 @@ export interface WsHandshake {
   readonly query: Readonly<Record<string, string>>;
   /** Header names in lower case. */
   readonly headers: Readonly<Record<string, string>>;
-  /** The client's address, when known. */
+  /** The client's address, when known; for logs only (`CallRequest.ip` of `@leyyo/core`). */
   readonly ip?: string;
+  /**
+   * The address of the connection (`socket.remoteAddress`), which no header can change
+   * (`CallRequest.peer` of `@leyyo/core`): what the rate limit, the address lists and the trusted
+   * gateways read. A proxy's address when the client came through one.
+   */
+  readonly peer?: string;
 }
 
 /**
@@ -193,7 +199,10 @@ export class WsSetup<
 
 const PATH = /^(\/[a-z0-9]+(-[a-z0-9]+)*)+$/;
 
-/** The header values of a Node request as one string each, names in lower case. */
+/**
+ * The handshake of a Node upgrade request: its path, query and header values (one string each,
+ * names in lower case), and the socket's address as `ip` and `peer`.
+ */
 export function handshakeOf(request: IncomingMessage): WsHandshake {
   const url = new URL(request.url ?? '/', 'http://localhost');
   const headers: Record<string, string> = {};
@@ -206,7 +215,10 @@ export function handshakeOf(request: IncomingMessage): WsHandshake {
     path: url.pathname,
     query: Object.fromEntries(url.searchParams),
     headers,
-    ...(request.socket.remoteAddress === undefined ? {} : { ip: request.socket.remoteAddress }),
+    // The socket's address, never a header's (`X-Forwarded-For` is the client's to choose).
+    ...(request.socket.remoteAddress === undefined
+      ? {}
+      : { ip: request.socket.remoteAddress, peer: request.socket.remoteAddress }),
   };
 }
 
