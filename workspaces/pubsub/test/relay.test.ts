@@ -102,7 +102,7 @@ describe('pub/sub relay', () => {
     await relay.start((m) => got.push(m));
     await relay.publish({ type: 'all', data: { n: 1 } });
     await pubsub.publish('shop.ws-message-sent', { data: { type: 'forged', data: {} } });
-    const foreign = hubSigning.sign(
+    const foreign = await hubSigning.sign(
       'shop.ws-message-sent',
       { type: 'foreign', data: {} },
       { current: 'f'.repeat(40) },

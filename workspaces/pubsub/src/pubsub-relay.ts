@@ -77,14 +77,14 @@ export class PubsubRelay implements WsRelay {
     const connection = this._resolve();
     this._subscription = await connection.subscribe<WsRelayMessage>({
       channels: this.channel,
-      handler: (message) => {
-        const opened = hubSigning.open(this.channel, message.data, this._keys());
+      handler: async (message) => {
+        // The check is async (WebCrypto); the subscription hands the next message after it.
+        const opened = await hubSigning.open(this.channel, message.data, this._keys());
         if (opened.ok) {
           deliver(opened.data as WsRelayMessage);
         } else {
           this._dropped(opened.reason);
         }
-        return Promise.resolve();
       },
     });
     this._connection = connection;
@@ -108,7 +108,7 @@ export class PubsubRelay implements WsRelay {
     }
     const keys = this._keys();
     const data =
-      keys.current === undefined ? message : hubSigning.sign(this.channel, message, keys);
+      keys.current === undefined ? message : await hubSigning.sign(this.channel, message, keys);
     await this._connection.publish(this.channel, { data });
   }
 
