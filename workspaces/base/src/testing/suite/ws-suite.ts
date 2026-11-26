@@ -385,7 +385,12 @@ export function wsSuite(
       });
       // A token the handler refuses is answered with its error; the connection keeps what it had.
       testMatch.like(await client.request('auth', { authorization: 'Bearer bad' }), {
-        error: { name: 'BadTokenError', params: { $status: 401 } },
+        // The status travels beside the params; the error's own `$` params never leave.
+        error: {
+          name: 'BadTokenError',
+          status: 401,
+          params: { middleware: 'leyyo.websocket.suite.Token' },
+        },
       });
       for (const wrong of [{ cookie: 'x' }, { authorization: 7 }, {}, 'Bearer x']) {
         testMatch.like(await client.request('auth', wrong), {

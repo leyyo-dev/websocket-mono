@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-ws",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The ws WebSocket server of the Leyyo platform: the ws library serves the message handlers of @leyyo/websocket",
   "keywords": [
     "leyyo",
@@ -55,7 +55,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.77",
+    "@leyyo/core": "^2.0.104",
     "@leyyo/server": "^2.0.0",
     "@leyyo/websocket": "^2.0.0"
   },
@@ -63,7 +63,7 @@
     "ws": "^8.22.1"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.77",
+    "@leyyo/core": "^2.0.104",
     "@leyyo/server": "^2.0.0",
     "@leyyo/server-node": "^2.0.0",
     "@leyyo/websocket": "*",

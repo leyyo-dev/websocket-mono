@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-types",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Types of the Leyyo WebSocket server, for Node.js and front ends alike: the message contract of a service, and Live's http message and its answer, subscriptions, live events",
   "keywords": [
     "leyyo",
@@ -54,6 +54,6 @@
     "x:type": "tsc --noEmit"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.100"
+    "@leyyo/core": "^2.0.104"
   }
 }
