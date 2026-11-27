@@ -551,6 +551,49 @@ a missing message.
 
 **websocket-d166** websocket-t156, websocket-t157 — A controller that misses or changes a method of its `@WsApi` contract: the start fails, not the first message.
 
+## A rarely used message handler loaded on its first message (2026-11-27)
+
+**Situation.** A dashboard's socket takes a dozen message types. One of them, `reports.build`,
+is handled by a heavy class that pulls in a report engine and its templates; a user asks for it a
+few times a week. Every pod imports that class at start and keeps it in memory, and a cold start
+pays its import every time.
+
+**In NestJS.** A gateway is a provider found by the module graph at start, so its class and its
+imports load with the module. `LazyModuleLoader` loads a module on demand, but only from code that
+calls it; the team either keeps the gateway eager or writes a thin `@SubscribeMessage` handler that
+loads the heavy module by hand and answers its failure itself.
+
+**What Leyyo offers.** `wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] })`
+declares the controller by the FQN of its class, an entry of a unit. Its types are routed,
+checked against the other controllers and the plugs, and reported on the hub from the start; the
+class is imported on the first message of one of them, once, shared by the messages that arrive
+together, and not on a connection, which nearly every pod gets right after its start. An FQN that
+no unit lists stops the start. A load that fails answers that message with the hidden 500; the
+connection stays open and the next message loads again. With `isAuthRequired` a connection that
+has not authenticated never triggers a load.
+
+```ts
+export const reportsUnit = defineUnit('velo.reports.ReportsUnit', {
+  entries: { 'velo.reports.ReportSocket': () => import('./report.socket.ts') },
+});
+
+wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] });
+```
+
+**What it brings.**
+
+- A pod whose users never ask for the message never loads the class; the cold start skips its
+  import.
+- A typo in the FQN, or a type another controller takes, fails the start, not the first message.
+- A broken module costs the answers of its messages, never the connections.
+
+**Why it is shaped this way.** A lazy class takes only `@OnMessage` methods: the connection
+handlers run for every connection and decide at start how connections are secured. The transport
+library still loads at start, since `native` is used before any connection and the upgrade would
+turn async.
+
+**websocket-u177** websocket-t174, websocket-t175, websocket-t176
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story

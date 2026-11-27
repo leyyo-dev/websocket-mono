@@ -137,6 +137,29 @@ export class OrderSocket {
   `close(code?, reason?)`, `join(room)`, `leave(room)`. Handlers read it with
   `ctx.get(WS_CONNECTION)`, from their last parameter.
 
+## Lazy controllers
+
+Decided and built on 2026-11-27 (broker-309). `wsServer.lazy(entry, { types })` declares a
+controller by the FQN of a unit entry, through `lazyHost` of `@leyyo/core`, as `listeners.lazy` of
+leyyo/broker-mono does; the README of `@leyyo/websocket` ("Lazy controllers") has the rules.
+
+- **The types are routed at mount, the class loads on a message.** The declared types are routed,
+  checked against the other controllers and the plugs and reported on the hub from the start, read
+  without importing the class; the class is imported on the first message of one of its types.
+  Not on the first connection: nearly every connection comes right after the start, so that would
+  load the class on every pod at once and save nothing.
+- **Only `@OnMessage`.** `@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` run for every
+  connection and decide at mount whether connections are secured (`isConnectionSecured`), so they
+  stay on eager controllers (`leyyo.websocket.lazy-lifecycle-handler`). With `isAuthRequired` a
+  connection that has not authenticated is refused before any handler and never triggers a load.
+- **A failed load is a failed message.** The message is answered with the hidden 500, logged and
+  counted as an error; the connection stays and the next message of the types loads again. A
+  WebSocket message has no retry of its own, and closing the connection for it would drop the
+  client's other work.
+- **The transport library stays eager.** `ws` (about 16 ms and 2.8 MB to load), Socket.IO (about
+  57 ms and 4.4 MB) and engine.io (about 16 ms and 3.9 MB) load at start: `native` is used before
+  any connection, the packages re-export values of the library, and the upgrade would turn async.
+
 ## Message contract (`@WsApi`)
 
 Built 2026-11-26 (todo websocket-9 of leyyo/common-mono): a service's plain WebSocket messages get
@@ -512,7 +535,8 @@ the close handshakes before it cuts the rest. The handler waits share one bound,
   the connection, and is observed with the first connection.
 - Each `@OnMessage` type, `{ target, method: type }` (decided 2026-11-11): the same target, the
   type in `method`, as `hooks.md` defines `method` for a WebSocket event. It is observed with the
-  first message of the type that reaches its handler.
+  first message of the type that reaches its handler. The types of a lazy controller are declared
+  the same way at mount, before its class loads.
 
 - The types of the plugs (Live's `http`, `subscribe`, `unsubscribe`), the same way: observed with
   the first message of the type that reaches the plug (2026-11-26).

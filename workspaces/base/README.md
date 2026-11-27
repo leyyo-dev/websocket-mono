@@ -353,6 +353,88 @@ default) keeps it open there too, with the warning only;
 keeps it open. Leyyo's own controllers (an FQN starting with `leyyo.`) are not checked; the
 `@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` handlers are not either.
 
+## Lazy controllers
+
+A class of `@WsController` is imported at start, since its decorators must run for it to be known.
+A controller whose messages are rare and whose class is heavy (a report builder, an export, a large
+library) need not be in memory on every pod until one of its messages comes. A lazy controller is
+declared by the FQN of its class with `wsServer.lazy(entry, options)` and found through a unit of
+`@leyyo/core` (`defineUnit`, the catalog): its message types are routed to it from the start, and
+its file is imported only when the first message of one of them comes. Not the first connection:
+nearly every connection comes right after the start, so it would load the class on every pod at
+once.
+
+```ts
+// report.socket.ts: the class takes only messages
+@Fqn('velo.reports.ReportSocket')
+@WsController()
+export class ReportSocket {
+  @OnMessage('reports.build')
+  @Input(BuildReport)
+  @Output(Report)
+  build(input: BuildReport): Promise<Report> { ... }
+}
+
+// reports.unit.ts: imported at start; it names the file without importing it
+import { defineUnit } from '@leyyo/core';
+import { wsServer } from '@leyyo/websocket';
+
+export const reportsUnit = defineUnit('velo.reports.ReportsUnit', {
+  entries: { 'velo.reports.ReportSocket': () => import('./report.socket.ts') },
+});
+
+wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] });
+```
+
+- **One source.** `wsServer.lazy` takes the `types` its `@OnMessage` methods take
+  (`WsLazyOptions`); the class has `@Fqn(fqn)`, `@WsController()` and an `@OnMessage` method for
+  each declared type, and no other. `entry` is the FQN or its `lazyEntry` handle.
+- **Only messages.** `@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` run for every connection
+  and decide at start whether connections are secured, too early for a class loaded on a message:
+  they stay on eager controllers, and a lazy class with one is refused
+  (`leyyo.websocket.lazy-lifecycle-handler`).
+- **Declaring.** `wsServer.lazy` is called where the units are defined, before the application
+  starts. It refuses at once a malformed FQN (`leyyo.websocket.invalid-controller`), an empty
+  `types` (`leyyo.websocket.no-types`), a type that is not dotted kebab-case or is one of the
+  server's (`leyyo.websocket.invalid-type`), an FQN declared already
+  (`leyyo.websocket.duplicate-controller`) and a call after the server was mounted
+  (`leyyo.websocket.lazy-after-start`).
+- **At mount** nothing is imported. An FQN that no unit lists stops the start
+  (`leyyo.websocket.lazy-without-unit`). The declared types are routed like those of any
+  controller: a type that another controller takes too stops the start
+  (`leyyo.websocket.duplicate-message`), a plug of the same type is refused
+  (`leyyo.websocket.plug-type-taken`), and the types are reported on the hub (see "Call
+  endpoints") and listed in `wsServer.types`. The server listens for upgrades from the start as
+  always.
+- **The first message** of one of its types loads the unit through the catalog into the
+  application's container and compiles the class, once: concurrent messages share the load, later
+  ones find it loaded, and the load is logged at `info` (`lazy websocket controller loaded`, with
+  `loadMs`). The message contract (`@WsApi`) and the security of the handlers (see "Handlers
+  without security") are checked then, on the loaded class. With `isAuthRequired`, a connection
+  that has not authenticated is refused before any handler (401), so it never loads the class.
+- **A failed load** fails that message like a failing handler, never the connection: the message
+  is answered with the hidden `leyyo.core.InternalError` (an `error` frame for a message without
+  `id`), logged (`a lazy websocket controller could not be loaded`) and counted `error` in
+  `websocket_messages_total`; the connection stays open and the next message of its types loads
+  again. A module that does not load gives `leyyo.websocket.lazy-load-failed` (with its cause), a
+  target that is no class of `@WsController` `leyyo.websocket.lazy-not-a-controller`, a class whose
+  `@OnMessage` types differ from the declared ones `leyyo.websocket.lazy-types-mismatch` (with the
+  `unhandled` and `undeclared` types), and a class with a connection handler
+  `leyyo.websocket.lazy-lifecycle-handler`.
+- **Imported early.** A class that other code imports before the start is still the lazy
+  controller: it is compiled when its first message comes, never mounted as an eager one too; a
+  connection handler on it then stops the start (`leyyo.websocket.lazy-lifecycle-handler`). A class
+  of `@WsController` that `wsServer.lazy` does not name stays eager.
+- **What stays eager.** The transport library (`ws`, Socket.IO) loads at start whatever the
+  controllers are: `native` is used before any connection, the packages re-export values of the
+  library, and the upgrade would turn async.
+- **A unit loads as a whole.** The catalog imports every entry of the controller's unit; a
+  controller that should load alone has a unit of its own. Loaded code stays until the process
+  ends: JavaScript cannot unload a module.
+- The declaration rests on `lazyHost` of `@leyyo/core`, as `listeners.lazy` of `@leyyo/broker` and
+  `scheduler.lazy` of `@leyyo/scheduler` do: the same check at start, one shared load and a failed
+  load tried again.
+
 ## Messages of the server
 
 `error`, `ping`, `pong` and `auth` belong to the server; no `@OnMessage` takes them. Next to the
@@ -385,9 +467,9 @@ nothing is measured.
 When it mounts the handlers, the server reports them on the hub as call endpoints of
 `@leyyo/core` (`websocket.endpoint-declared`, role `server`, tech the provider's `library`, `ws` or
 `socket.io`): the path (context path included, `/orders-api/ws`) for the connection, and each
-`@OnMessage` type as an endpoint of the same path with the type in `method`
-(`{ target: '/orders-api/ws', method: 'orders.create' }`). The path is observed with the first
-connection, a type with its first message. The types of the plugs are reported the same way, and
-so are their topics (`isTopic` in their catalog), observed with the first event delivered. A type
-no handler takes and the other types the server sends out (`send`, `broadcast`, `toRoom`, a plug's
-notices) are not reported. Metadata only; counts are in the metrics.
+`@OnMessage` type (of a lazy controller too, before its class loads) as an endpoint of the same
+path with the type in `method` (`{ target: '/orders-api/ws', method: 'orders.create' }`). The path
+is observed with the first connection, a type with its first message. The types of the plugs are
+reported the same way, and so are their topics (`isTopic` in their catalog), observed with the
+first event delivered. A type no handler takes and the other types the server sends out (`send`,
+`broadcast`, `toRoom`, a plug's notices) are not reported. Metadata only; counts are in the metrics.
