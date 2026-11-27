@@ -38,6 +38,12 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
   Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.
 
+- A lazy controller (`wsServer.lazy(entry, { types })`, broker-309) is declared through `lazyHost`
+  of `@leyyo/core` (`handler/lazy-host.ts`), as `listeners.lazy` of leyyo/broker-mono is: its
+  types are routed at mount, the class loads on the first message of one of them, and a failed
+  load answers that message (a hidden 500) and loads again on the next. It takes only
+  `@OnMessage` methods; a `@WsController` class stays eager.
+
 ## Code
 
 English, JSDoc on every export, `.ts` extensions in relative imports, `import type`, full

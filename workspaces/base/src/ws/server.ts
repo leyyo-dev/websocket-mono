@@ -26,7 +26,12 @@ import {
   healthChecks,
   HIDDEN_ERROR_NAME,
   type InvokeResult,
+  lazyFqnOf,
+  lazyHost,
+  type LazyEntryLike,
+  type LazyHost,
   logger,
+  nameOf,
   OnDrain,
   OnReady,
   pipeline,
@@ -228,16 +233,44 @@ export const OnAuthenticate = authenticateDef.factory(() => authenticateDef.deco
 /** Runs when a connection closed, by either side. */
 export const OnDisconnect = disconnectDef.factory(() => disconnectDef.decorate());
 
-/** The handler of a message type, and the marker of its call endpoint. */
-interface Mounted {
+/** The compiled handler of a message type. */
+interface Handled {
   readonly plan: HandlerPlan;
-  /** Marks the type used: its first message reports it observed (`callEndpointTool`). */
-  readonly observe: () => void;
   /**
    * The developer error the handler is closed with (no security, `unsecuredHandlers`); every
    * message of its type is answered with it.
    */
   readonly closed?: DeveloperError;
+}
+
+/**
+ * The handler of a message type, and the marker of its call endpoint: compiled at start (`plan`),
+ * or of a lazy controller (`lazy`), compiled when its class loads.
+ */
+interface Mounted extends Partial<Handled> {
+  /** The lazy controller that takes the type; its class loads on the first message of its types. */
+  readonly lazy?: LazyController;
+  /** Marks the type used: its first message reports it observed (`callEndpointTool`). */
+  readonly observe: () => void;
+}
+
+/** Options of `wsServer.lazy`, read at start without importing the controller's class. */
+export interface WsLazyOptions {
+  /**
+   * The message types its `@OnMessage` methods take, routed to it from the start; the class takes
+   * exactly these.
+   */
+  readonly types: readonly string[];
+}
+
+/** A controller declared with `wsServer.lazy`, its class loaded on the first message of its types. */
+interface LazyController {
+  readonly options: WsLazyOptions;
+  readonly host: LazyHost<ReadonlyMap<string, Handled>>;
+  /** The compile options of `mount`, which the load of the class uses. */
+  compile: CompileOptions;
+  /** Whether the connections are secured as a whole (`unsecuredHandlers`), known at `mount`. */
+  isConnectionSecured: boolean;
 }
 
 /** A marker that marks nothing, until the server reports its endpoints. */
@@ -357,11 +390,35 @@ export interface WsServer extends WsSessions {
    * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
    * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`, the
    * `leyyo.websocket.contract-*` errors of a controller that does not serve its `@WsApi`,
-   * `leyyo.http.upgrade-unsupported`, and the errors of `compileHandler`.
+   * `leyyo.http.upgrade-unsupported`, and the errors of `compileHandler`; for a lazy controller
+   * `leyyo.websocket.lazy-without-unit` when no unit lists its FQN, and
+   * `leyyo.websocket.lazy-lifecycle-handler` for its class imported before the start with an
+   * `@OnConnect`, `@OnAuthenticate` or `@OnDisconnect` method.
    */
   mount(
     options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
   ): WsProvider | undefined;
+
+  /**
+   * Declares a lazy controller: a controller known by the FQN of its class (or its `lazyEntry`
+   * handle), whose message types are routed to it from the start, while its file is imported only
+   * when the first message of one of them comes. The server listens for upgrades from the start as
+   * always. The FQN is an entry of a unit (`defineUnit` of `@leyyo/core`), loaded through the
+   * catalog into the application's container; the class has `@Fqn(fqn)`, `@WsController()` and an
+   * `@OnMessage` method for each declared type, and no `@OnConnect`, `@OnAuthenticate` or
+   * `@OnDisconnect` (they run for every connection, so they are known at start). A load that fails
+   * answers that message with the error, as a failing handler does (a hidden 500, logged); the
+   * connection stays open and the next message loads again. A class mounted with `@WsController`
+   * alone stays eager. Called before the application starts (where the units are defined).
+   * ```ts
+   * wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] });
+   * ```
+   * @throws {DeveloperError} `leyyo.websocket.invalid-controller` for a malformed FQN,
+   * `leyyo.websocket.no-types`, `leyyo.websocket.invalid-type`,
+   * `leyyo.websocket.duplicate-controller` for an FQN declared already,
+   * `leyyo.websocket.lazy-after-start` once the server was mounted.
+   */
+  lazy(entry: LazyEntryLike, options: WsLazyOptions): void;
 
   /** Takes a new connection of the provider; the provider calls it. */
   open(socket: WsSocket, handshake: WsHandshake): WsSession;
@@ -462,6 +519,10 @@ class WsServerImpl implements WsServer {
   private _expiryGraceMs = 0;
   /** The close code of a connection closed for its credentials (`WS_AUTH_CLOSE_CODE`). */
   private _authCloseCode = 1008;
+  /** The lazy controllers declared (`lazy`), by FQN; mounted with the others. */
+  private _lazy = new Map<string, LazyController>();
+  /** Whether `mount` ran; a lazy controller declared later would never be routed to. */
+  private _isMounted = false;
 
   get types(): readonly string[] {
     return [...this._messages.keys()];
@@ -471,18 +532,82 @@ class WsServerImpl implements WsServer {
     return this._connections.size;
   }
 
+  lazy(entry: LazyEntryLike, options: WsLazyOptions): void {
+    const host = this._lazyHost(entry);
+    const fqn = host.fqn;
+    if (options.types.length === 0) {
+      throw new DeveloperError(
+        'leyyo.websocket.no-types',
+        'wsServer.lazy takes at least one type',
+        {
+          controller: fqn,
+          hint: 'A lazy controller is routed the message types it declares from the start, before its class is loaded; without one it would never run.',
+          fix: `wsServer.lazy('${fqn}', { types: ['reports.build'] }).`,
+        },
+      );
+    }
+    for (const type of options.types) {
+      if (!MESSAGE_TYPE.test(type) || RESERVED_TYPES.includes(type)) {
+        throw setupError(
+          'leyyo.websocket.invalid-type',
+          `A message type is dotted kebab-case such as 'orders.create', and never ${RESERVED_TYPES.join(', ')}: '${type}'`,
+          {
+            controller: fqn,
+            type,
+            reserved: RESERVED_TYPES,
+            hint: 'A message type is the event name a client sends and answers carry; it is dotted kebab-case, and the server keeps error, ping, pong and auth for itself.',
+            fix: `Name the message in dotted kebab-case: wsServer.lazy('${fqn}', { types: ['orders.create'] }).`,
+          },
+        );
+      }
+    }
+    if (this._isMounted) {
+      throw new DeveloperError(
+        'leyyo.websocket.lazy-after-start',
+        `The lazy controller ${fqn} is declared after the WebSocket server was mounted`,
+        {
+          controller: fqn,
+          hint: 'The message types are routed once, when the server mounts at startup; a controller declared later would never get a message.',
+          fix: `Call wsServer.lazy('${fqn}', { ... }) where the units are defined, before the application starts.`,
+        },
+      );
+    }
+    if (this._lazy.has(fqn)) {
+      throw new DeveloperError(
+        'leyyo.websocket.duplicate-controller',
+        `The lazy controller ${fqn} is declared twice`,
+        {
+          controller: fqn,
+          hint: 'A lazy controller is known by its FQN and routed its types once, so it is declared once.',
+          fix: `Declare ${fqn} once with wsServer.lazy('${fqn}', { ... }), with all its types.`,
+        },
+      );
+    }
+    this._lazy.set(fqn, { options, host, compile: {}, isConnectionSecured: false });
+  }
+
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): WsProvider | undefined {
-    const controllers = options.controllers ?? registry.classesBy(controllerDef);
+    this._isMounted = true;
+    const controllers = (options.controllers ?? registry.classesBy(controllerDef)).filter((cls) => {
+      const fqn = nameOf(cls);
+      if (!this._lazy.has(fqn)) {
+        return true;
+      }
+      // A lazy controller's class imported before the start (by other code): its declaration is
+      // still the lazy one, and it is compiled when its first message comes.
+      this._checkLazyClass(cls, fqn);
+      return false;
+    });
     const ws = provider.find(WsProvider);
     if (ws === undefined) {
-      if (controllers.length > 0) {
+      if (controllers.length > 0 || this._lazy.size > 0) {
         throw setupError(
           'leyyo.websocket.no-server',
           'There are WebSocket controllers but no WebSocket server; attach one, e.g. WsLibProvider.create().attach()',
           {
-            controllers: controllers.map((c) => c.name),
+            controllers: [...controllers.map((c) => c.name), ...this._lazy.keys()],
             hint: 'WebSocket controllers are served by a ws provider; without one their handlers are never reached.',
             fix: "Attach a ws provider at startup:\nWsLibProvider.create().ws({ path: '/ws' }).attach(); // @leyyo/websocket-ws\nSocketIoProvider.create().ws({ path: '/ws' }).attach(); // @leyyo/websocket-socketio",
           },
@@ -541,6 +666,27 @@ class WsServerImpl implements WsServer {
         this._disconnects.push(compileHandler(cls, entry.member ?? '', compile));
       }
     }
+    for (const [fqn, declared] of this._lazy) {
+      declared.host.check();
+      declared.compile = compile;
+      for (const type of declared.options.types) {
+        const other = where.get(type);
+        if (other !== undefined) {
+          throw setupError(
+            'leyyo.websocket.duplicate-message',
+            `The message ${type} is taken by both ${other} and ${fqn}`,
+            {
+              type,
+              targets: [other, fqn],
+              hint: 'A message type is routed to one handler; two handlers of the same type would leave it unclear which one answers.',
+              fix: `Keep '${type}' on one of ${other} and ${fqn}, and give the other a type of its own.`,
+            },
+          );
+        }
+        where.set(type, fqn);
+        this._messages.set(type, { lazy: declared, observe: noop });
+      }
+    }
     this._isAuthRequired = ws.isAuthRequired;
     this._authTimeoutMs = ws.authTimeoutMs;
     if ((this._isAuthRequired || this._authTimeoutMs > 0) && this._authenticates.length === 0) {
@@ -560,9 +706,12 @@ class WsServerImpl implements WsServer {
     const isConnectionSecured =
       this._isAuthRequired ||
       this._connects.some((p) => p.middleware.some((m) => m.def.tags.includes('security')));
+    for (const declared of this._lazy.values()) {
+      declared.isConnectionSecured = isConnectionSecured;
+    }
     for (const { type, cls, member } of handlers) {
       const mounted = this._messages.get(type);
-      if (mounted !== undefined) {
+      if (mounted?.plan !== undefined) {
         const closed = unsecuredHandlers.check({
           cls,
           member,
@@ -820,6 +969,8 @@ class WsServerImpl implements WsServer {
     this._plugObservers = new Map();
     this._expiryGraceMs = 0;
     this._authCloseCode = 1008;
+    this._lazy = new Map();
+    this._isMounted = false;
   }
 
   /**
@@ -1206,31 +1357,202 @@ class WsServerImpl implements WsServer {
       answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, language);
       // A type no handler takes comes from the client; it never becomes a label of its own.
       wsMetrics.handled('unknown', 'error');
-    } else if (mounted.closed !== undefined) {
-      mounted.observe();
-      // The client sees a hidden 500; the log names the problem, as the warning at start did.
-      log.error('a closed websocket handler was called', mounted.closed, { type: message.type });
-      const result = toErrorResult(mounted.closed, asl.correlationId);
-      wsMetrics.handled(message.type, 'error');
-      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
     } else {
       mounted.observe();
-      // A message runs in a fork of the connection's context: its path and connection id, and
-      // the type of a handled message as its own `event`.
-      const result = await asl.fork('ws', () => {
-        wsCall.set('event', message.type);
-        callHandler.set('source', message.type);
-        const local = localOf(connection);
-        return mounted.plan.invoke(message.data, (ctx) => {
-          local(ctx);
-          read = asl.bind(readLanguage);
+      const handled = await this._handledOf(mounted, message.type);
+      if ('failed' in handled) {
+        // The class of a lazy controller did not load: answered like a failing handler (a hidden
+        // 500); the connection stays, and the next message of the type loads again.
+        log.error('a lazy websocket controller could not be loaded', handled.failed, {
+          type: message.type,
         });
-      });
-      this._logFailure(result);
-      wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
-      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+        const result = toErrorResult(handled.failed, asl.correlationId);
+        wsMetrics.handled(message.type, 'error');
+        answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+      } else if (handled.closed !== undefined) {
+        // The client sees a hidden 500; the log names the problem, as the warning at start did.
+        log.error('a closed websocket handler was called', handled.closed, { type: message.type });
+        const result = toErrorResult(handled.closed, asl.correlationId);
+        wsMetrics.handled(message.type, 'error');
+        answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+      } else {
+        // A message runs in a fork of the connection's context: its path and connection id, and
+        // the type of a handled message as its own `event`.
+        const result = await asl.fork('ws', () => {
+          wsCall.set('event', message.type);
+          callHandler.set('source', message.type);
+          const local = localOf(connection);
+          return handled.plan.invoke(message.data, (ctx) => {
+            local(ctx);
+            read = asl.bind(readLanguage);
+          });
+        });
+        this._logFailure(result);
+        wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
+        answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+      }
     }
     this._answer(connection, message, answer);
+  }
+
+  /**
+   * The compiled handler of a mounted type: its plan, or for a lazy controller the plan its class
+   * gives once loaded (one load shared by the messages that come meanwhile); `failed` when the class
+   * did not load or is no controller of the declared types.
+   */
+  private async _handledOf(
+    mounted: Mounted,
+    type: string,
+  ): Promise<Handled | { readonly failed: unknown }> {
+    if (mounted.plan !== undefined) {
+      return mounted.closed === undefined
+        ? { plan: mounted.plan }
+        : { plan: mounted.plan, closed: mounted.closed };
+    }
+    const lazy = mounted.lazy;
+    if (lazy === undefined) {
+      return { failed: new MessageNotFoundError({ type }) };
+    }
+    try {
+      const container = lazy.compile.container;
+      const loaded = await lazy.host.load(container === undefined ? {} : { container });
+      // The types were checked against the class at its load: every declared one is there.
+      return loaded.get(type) ?? { failed: new MessageNotFoundError({ type }) };
+    } catch (e) {
+      return { failed: e };
+    }
+  }
+
+  /**
+   * The declaration of a lazy controller through `lazyHost` of `@leyyo/core`, with the server's
+   * errors.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-controller` for a malformed FQN.
+   */
+  private _lazyHost(entry: LazyEntryLike): LazyHost<ReadonlyMap<string, Handled>> {
+    return lazyHost<ReadonlyMap<string, Handled>>(entry, {
+      errors: {
+        invalid: (controller) =>
+          new DeveloperError(
+            'leyyo.websocket.invalid-controller',
+            `Invalid FQN of a lazy WebSocket controller: ${controller}`,
+            {
+              controller,
+              hint: 'A lazy controller is known by the FQN of its class, the entry of a unit that imports its file; the FQN is a dotted name.',
+              fix: "wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] }), with @Fqn('velo.reports.ReportSocket') on the class.",
+            },
+          ),
+        unlisted: (controller) =>
+          setupError(
+            'leyyo.websocket.lazy-without-unit',
+            `The lazy WebSocket controller ${controller} is the entry of no unit`,
+            {
+              controller,
+              hint: 'A lazy controller is imported through the catalog of @leyyo/core, which finds its file by the entry of a unit; no defined unit lists the FQN.',
+              fix: `defineUnit('velo.reports.ReportsUnit', { entries: { '${controller}': () => import('./report.socket.ts') } });\nand check both FQNs for a typo.`,
+            },
+          ),
+        loadFailed: (e, controller) =>
+          DeveloperError.from(
+            e,
+            `The lazy WebSocket controller ${controller} could not be loaded`,
+            {
+              $code: 'leyyo.websocket.lazy-load-failed',
+              controller,
+              hint: 'A lazy controller is imported through the entry of its unit when the first message of its types comes; the import failed (a missing module, an error at its top level, a dependency of the unit). The message is answered with a hidden error and the next one loads again.',
+              fix: `Check the entry of ${controller} in its unit: entries: { '${controller}': () => import('./report.socket.ts') }, and that the module loads on its own.`,
+            },
+          ),
+      },
+      prepare: (target, controller) => this._compileLazy(target, controller),
+      onLoaded: (_loaded, loadMs) => {
+        log.info('lazy websocket controller loaded', { controller: lazyFqnOf(entry), loadMs });
+      },
+    });
+  }
+
+  /**
+   * Checks that the class the catalog gave for a lazy controller is a controller of its declared
+   * types, and compiles its handlers.
+   * @throws {DeveloperError} `leyyo.websocket.lazy-not-a-controller`,
+   * `leyyo.websocket.lazy-lifecycle-handler`, `leyyo.websocket.lazy-types-mismatch`, the
+   * `leyyo.websocket.contract-*` errors, and the checks of `compileHandler`.
+   */
+  private _compileLazy(target: object, fqn: string): ReadonlyMap<string, Handled> {
+    const declared = this._lazy.get(fqn);
+    const cls = target as AnyClass;
+    if (
+      typeof target !== 'function' ||
+      !registry.has(cls, controllerDef) ||
+      declared === undefined
+    ) {
+      throw new DeveloperError(
+        'leyyo.websocket.lazy-not-a-controller',
+        `The lazy WebSocket controller ${fqn} is not a class of @WsController`,
+        {
+          controller: fqn,
+          hint: 'The FQN of a lazy controller names its controller class; the catalog gave a target with that FQN which is no controller.',
+          fix: `@Fqn('${fqn}')\n@WsController()\nexport class ReportSocket { @OnMessage('reports.build') build(data: BuildDto) { ... } }`,
+        },
+      );
+    }
+    this._checkLazyClass(cls, fqn);
+    wsApiCheck.check(cls, messageDef);
+    const handled = new Map<string, Handled>();
+    for (const entry of registry.decoratorsOf(cls, { def: messageDef })) {
+      const member = entry.member ?? '';
+      const type = entry.options as string;
+      const plan = compileHandler(cls, member, declared.compile);
+      const closed = unsecuredHandlers.check({
+        cls,
+        member,
+        type,
+        plan,
+        isConnectionSecured: declared.isConnectionSecured,
+      });
+      handled.set(type, closed === undefined ? { plan } : { plan, closed });
+    }
+    const types = declared.options.types;
+    const unhandled = types.filter((t) => !handled.has(t));
+    const undeclared = [...handled.keys()].filter((t) => !types.includes(t));
+    if (unhandled.length > 0 || undeclared.length > 0) {
+      throw new DeveloperError(
+        'leyyo.websocket.lazy-types-mismatch',
+        `The types of the lazy WebSocket controller ${fqn} differ from the @OnMessage methods of its class`,
+        {
+          controller: fqn,
+          unhandled,
+          undeclared,
+          hint: 'A lazy controller is routed the types of wsServer.lazy from the start, before its class is loaded; each of them needs an @OnMessage method, and a method of another type would never get a message.',
+          fix: `Declare exactly the types of its @OnMessage methods: wsServer.lazy('${fqn}', { types: [...] }).`,
+        },
+      );
+    }
+    return handled;
+  }
+
+  /**
+   * A lazy controller's class takes only messages: `@OnConnect`, `@OnAuthenticate` and
+   * `@OnDisconnect` run for every connection and decide at start how connections are secured, so
+   * they stay on eager controllers.
+   * @throws {DeveloperError} `leyyo.websocket.lazy-lifecycle-handler`.
+   */
+  private _checkLazyClass(cls: AnyClass, fqn: string): void {
+    const members = [connectDef, authenticateDef, disconnectDef].flatMap((def) =>
+      registry.decoratorsOf(cls, { def }).map((entry) => entry.member ?? ''),
+    );
+    if (members.length === 0) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.websocket.lazy-lifecycle-handler',
+      `The lazy WebSocket controller ${fqn} has connection handlers: ${members.join(', ')}`,
+      {
+        controller: fqn,
+        members,
+        hint: '@OnConnect, @OnAuthenticate and @OnDisconnect run for every connection and decide at start whether connections are secured; a lazy controller loads on the first message of its types, too late for them.',
+        fix: `Move ${members.join(', ')} to an eager @WsController class and keep only @OnMessage methods in ${fqn}.`,
+      },
+    );
   }
 
   /**

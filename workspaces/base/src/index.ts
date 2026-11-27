@@ -49,4 +49,5 @@ export {
   WsServerHost,
   wsServer,
   type WsConnection,
+  type WsLazyOptions,
 } from './ws/server.ts';
