@@ -33,6 +33,8 @@ design is in `docs/design.md`.
 Workspaces (each versions on its own):
 
 - `workspaces/base`: `@leyyo/websocket`, the area, the handlers and the server (`x-be-component`).
+- `workspaces/testing`: `@leyyo/websocket-testing`, the shared provider tests on Vitest, a dev
+  dependency of tests only (`x-be-component`).
 - `workspaces/ws`: `@leyyo/websocket-ws`, the provider on the ws library (`x-be-component`).
 - `workspaces/socketio`: `@leyyo/websocket-socketio`, the provider on Socket.IO (`x-be-component`).
 - `workspaces/pubsub`: `@leyyo/websocket-pubsub`, the relay that carries broadcasts and room

@@ -5,14 +5,15 @@ package and its providers. Decided on 2026-11-06.
 
 ## Packages
 
-| Folder                | Package                     | Role                                                  |
-| --------------------- | --------------------------- | ----------------------------------------------------- |
-| `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, the handlers, the server, the suite    |
-| `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider` on the `ws` library                   |
-| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket transport) |
-| `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubsubRelay`, broadcasts across pods (a plug)        |
-| `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down (a plug)           |
-| `workspaces/types`    | `@leyyo/websocket-types`    | contract and Live types for front ends, no runtime    |
+| Folder                | Package                     | Role                                                   |
+| --------------------- | --------------------------- | ------------------------------------------------------ |
+| `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, the handlers, the server                |
+| `workspaces/testing`  | `@leyyo/websocket-testing`  | `wsSuite`, `wsAuthSuite`, on Vitest (a dev dependency) |
+| `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider` on the `ws` library                    |
+| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket transport)  |
+| `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubsubRelay`, broadcasts across pods (a plug)         |
+| `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down (a plug)            |
+| `workspaces/types`    | `@leyyo/websocket-types`    | contract and Live types for front ends, no runtime     |
 
 - The area is `ws` (fixed by `@leyyo/core`); the package prefix is `websocket-`.
 - Two providers that differ (prv.4.1): `ws` speaks plain WebSocket frames, Socket.IO its own

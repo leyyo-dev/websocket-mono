@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-testing",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "The shared tests of the websocket packages of the Leyyo platform, on Vitest (wsAuthSuite, wsSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",

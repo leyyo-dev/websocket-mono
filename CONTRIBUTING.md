@@ -8,14 +8,15 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
 (bump, commit, publish, banner, generate) come from the global leyyo CLI
 (`npm i -g @leyyo/cli-runner`); nothing a CI runs needs it.
 
-| Folder                | Package                     | Role                                   |
-| --------------------- | --------------------------- | -------------------------------------- |
-| `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, handlers, server, suite |
-| `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider`, on the ws library     |
-| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider`, on Socket.IO       |
-| `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubSubRelay`, broadcasts across pods  |
-| `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down     |
-| `workspaces/types`    | `@leyyo/websocket-types`    | contract and Live types, front ends    |
+| Folder                | Package                     | Role                                  |
+| --------------------- | --------------------------- | ------------------------------------- |
+| `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, handlers, server       |
+| `workspaces/testing`  | `@leyyo/websocket-testing`  | `wsSuite`, `wsAuthSuite`, on Vitest   |
+| `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider`, on the ws library    |
+| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider`, on Socket.IO      |
+| `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubSubRelay`, broadcasts across pods |
+| `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down    |
+| `workspaces/types`    | `@leyyo/websocket-types`    | contract and Live types, front ends   |
 
 ## Dependencies
 
