@@ -594,6 +594,43 @@ turn async.
 
 **websocket-u177** websocket-t174, websocket-t175, websocket-t176
 
+## A WebSocket provider on an upgrade source of its own (2026-11-28)
+
+**Situation.** A team writes a provider of its own: for a host that is not the `http-server`
+provider (a bare `node:http` server in a test, a runtime with fetch-style requests), or to try a
+library Leyyo has no provider for. Its handshake (path, query, headers, the caller's address) must
+come out exactly as the built-in providers make it, because security, rate limits and the call
+fields read it.
+
+**In NestJS.** A custom adapter implements `WebSocketAdapter` (often by extending
+`AbstractWsAdapter`) and receives the platform's HTTP server; reading the request of a connection
+is left to each adapter and its library.
+
+**What Leyyo offers.** `WsProvider.start` takes a `WsUpgradeSource`, anything with
+`addUpgrade(upgrade)`; the `http-server` provider is one. `handshakeOf` builds the handshake from
+a `WsUpgradeRequest` (`url`, `headers`, `remoteAddress`), the parts a Node.js request and a fetch
+`Request` both have.
+
+```ts
+const source: WsUpgradeSource = { addUpgrade: (upgrade) => upgrades.push(upgrade) };
+ws.start(source, '/edge/ws', sessions);
+
+handshakeOf({ url: 'https://shop.test/shop/ws?room=a', headers: { Origin: 'https://shop.test' } });
+// { path: '/shop/ws', query: { room: 'a' }, headers: { origin: 'https://shop.test' } }
+```
+
+**What it brings.**
+
+- A provider can be started and tested without an HTTP server provider.
+- One handshake for every provider: header names in lower case, repeated headers joined, `ip` and
+  `peer` only from the connection's address, never from `X-Forwarded-For`.
+
+**Why it is shaped this way.** The provider needs only the upgrades of its path and three parts
+of the request; taking the whole `HttpServerProvider` or a Node.js `IncomingMessage` would tie
+every provider to `node:http`.
+
+**websocket-u180** websocket-t178, websocket-t179
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story

@@ -31,6 +31,14 @@ port, through the HTTP upgrade.
   is answered with 404 and closed. Function platforms (AWS, Azure, GCP) and the memory provider
   do not support it, so a `ws` provider on them fails at start (prv.2.7).
 - The `ws` provider never touches the HTTP provider's `native`.
+- `WsProvider.start(upgrades, fullPath, sessions)` takes a `WsUpgradeSource` (`addUpgrade` only),
+  not the `HttpServerProvider`: the server passes the `http-server` provider, which fits, and a
+  host of another runtime or a test passes a source of its own. The handshake is read by
+  `handshakeOf` from a `WsUpgradeRequest` (`url`, `headers`, `remoteAddress`), the parts both
+  Node.js's `IncomingMessage` and a fetch `Request` have, so the handshake code does not depend on
+  `node:http`; a header name is read in lower case, and `ip` and `peer` come only from
+  `remoteAddress`, never from a header. A fetch runtime's upgrade (a `WebSocketPair`) is not yet a
+  variant of `HttpUpgrade` of `@leyyo/server`.
 
 ## Setup
 

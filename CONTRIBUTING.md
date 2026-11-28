@@ -23,7 +23,9 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
   leyyo/server-mono publish them). They are peer dependencies of every package, and dev
   dependencies for its own tests; `@leyyo/websocket` is linked from `workspaces/base` (`"*"`).
 - Connections come in on the port of the `http-server` provider, through its upgrades
-  (`HttpServerProvider.addUpgrade` of `@leyyo/server`); the `ws` area requires `http-server`.
+  (`HttpServerProvider.addUpgrade` of `@leyyo/server`); the `ws` area requires `http-server`. A
+  provider sees only `WsUpgradeSource` (`addUpgrade`) and reads the handshake from a
+  `WsUpgradeRequest` (`handshakeOf`), never from `HttpServerProvider` or an `IncomingMessage`.
 - The library of a provider is installed by that provider only and re-exported from it.
 - `@leyyo/websocket-pubsub` is a plug, not a provider: it builds on `@leyyo/pubsub` of
   leyyo/pubsub-mono (from the registry, a peer dependency), so the base package needs no pub/sub.

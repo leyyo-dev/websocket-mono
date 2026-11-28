@@ -435,6 +435,34 @@ wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] });
   `scheduler.lazy` of `@leyyo/scheduler` do: the same check at start, one shared load and a failed
   load tried again.
 
+## A provider of your own
+
+`WsLibProvider` and `SocketIoProvider` cover Node.js. A provider of your own extends `WsProvider`
+and builds on two neutral shapes, so it is tied to neither `node:http` nor the `http-server`
+provider:
+
+- `start(upgrades, fullPath, sessions)` takes a `WsUpgradeSource`, anything with
+  `addUpgrade(upgrade)` that hands the upgrades of `upgrade.path` to `upgrade.handle` (the
+  `HttpUpgrade` of `@leyyo/server`, today the Node.js variant: `handle(request, socket, head)`).
+  The server passes the `http-server` provider, which fits; a test or a host of its own passes
+  any other source, a bare `node:http` server that hands its `upgrade` events on included.
+- `handshakeOf(request)` builds the `WsHandshake` of a connection from a `WsUpgradeRequest`:
+  `url` (a path and query, `/orders-api/ws?room=a`, or a whole URL as a fetch `Request` gives it),
+  `headers` (names in any case, read in lower case; a header given several times as a list,
+  joined with `, `) and `remoteAddress`, the connection's address that becomes `ip` and `peer`
+  (left out, the handshake has neither). It never reads an address from a header.
+
+```ts
+handshakeOf({
+  url: request.url ?? '/',
+  headers: request.headers,
+  remoteAddress: request.socket.remoteAddress,
+});
+```
+
+`handshakeOf` no longer takes a Node.js `IncomingMessage`: a provider that passed one passes its
+parts as above (both providers of this repository do).
+
 ## Messages of the server
 
 `error`, `ping`, `pong` and `auth` belong to the server; no `@OnMessage` takes them. Next to the
