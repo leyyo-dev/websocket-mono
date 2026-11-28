@@ -15,6 +15,8 @@ import {
   type CallRequest,
   compileHandler,
   type CompileOptions,
+  container as globalContainer,
+  containerOf,
   correlation,
   defineEndpoint,
   DeveloperError,
@@ -386,9 +388,11 @@ export interface WsServer extends WsSessions {
   readonly size: number;
 
   /**
-   * Compiles the handlers of every controller (or of `controllers`) and starts the attached
-   * `ws` provider on the upgrades of its path. The lifecycle does it when the application gets
-   * ready.
+   * Compiles the handlers of the controllers (`controllers`, or else every `@WsController` class
+   * of `container`, the global one by default) and starts the attached `ws` provider on the
+   * upgrades of its path. The lifecycle does it when the application gets ready, with the
+   * container of the application, so an application with its own `classes` mounts only its own;
+   * its lazy controllers load into that container too.
    * @throws {DeveloperError} `leyyo.websocket.no-server`, `leyyo.websocket.no-http-server`,
    * `leyyo.websocket.duplicate-message`, `leyyo.websocket.no-authenticate`, the
    * `leyyo.websocket.contract-*` errors of a controller that does not serve its `@WsApi`,
@@ -592,7 +596,9 @@ class WsServerImpl implements WsServer {
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): WsProvider | undefined {
     this._isMounted = true;
-    const controllers = (options.controllers ?? registry.classesBy(controllerDef)).filter((cls) => {
+    const given =
+      options.controllers ?? (options.container ?? globalContainer).classesBy(controllerDef);
+    const controllers = given.filter((cls) => {
       const fqn = nameOf(cls);
       if (!this._lazy.has(fqn)) {
         return true;
@@ -1812,12 +1818,14 @@ testResets.register('leyyo.websocket.server', async () => {
 @Injectable()
 export class WsServerHost {
   /**
-   * Mounts the handlers, starts the WebSocket server and its relay, and registers a non-critical
-   * health check, `websocket-<name>` (the provider's name), once per process.
+   * Mounts the handlers of the application this host runs in (the controllers of its container,
+   * not every controller of the process), starts the WebSocket server and its relay, and
+   * registers a non-critical health check, `websocket-<name>` (the provider's name), once per
+   * process.
    */
   @OnReady()
   async start(): Promise<void> {
-    const ws = wsServer.mount();
+    const ws = wsServer.mount({ container: containerOf(this) });
     if (ws !== undefined) {
       this._registerCheck(ws.name);
     }

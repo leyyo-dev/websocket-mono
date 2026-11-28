@@ -1,4 +1,4 @@
-import { afterEach, describe, test, vi } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { config, HIDDEN_ERROR_NAME, Output, provider } from '@leyyo/core';
@@ -9,6 +9,7 @@ import {
   OnMessage,
   WsController,
   wsServer,
+  WsServerHost,
   handshakeOf,
   type WsAnswer,
   type WsRelay,
@@ -103,6 +104,27 @@ describe('setup', () => {
       () => wsServer.mount({ controllers: [OrderSocket, OtherOrderSocket] }),
       testMatch.error({ code: 'leyyo.websocket.duplicate-message' }),
     );
+  });
+});
+
+describe('controllers of the application', () => {
+  afterEach(async () => {
+    await wsServer.close();
+    wsServer.$testReset();
+    provider.$testClear('ws');
+    provider.$testClear('http-server');
+  });
+
+  test('[websocket-t181] the lifecycle mounts only the controllers of its application, from its container', async () => {
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().attach();
+    // OtherOrderSocket is defined in the process but not in the application: its type would clash.
+    const lifecycle = testTool.lifecycle([WsServerHost, OrderSocket]);
+    onTestFinished(async () => {
+      await lifecycle.stop();
+    });
+    await lifecycle.start();
+    testMatch.same(wsServer.types, ['orders.create']);
   });
 });
 
