@@ -60,7 +60,7 @@ package's `src/namespace.ts` (`FQN.of('X')`, prefix `leyyo.websocket`).
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
-- Every provider runs the shared provider tests: `wsSuite` of `@leyyo/websocket/testing/suite`, on a
+- Every provider runs the shared provider tests: `wsSuite` of `@leyyo/websocket-testing`, on a
   real port with the provider's own client.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
 - Shared helpers come from the registry: `testTool` of `@leyyo/core/testing` (config sources,

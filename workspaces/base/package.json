@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket",
-  "version": "2.0.32",
+  "version": "2.0.33",
   "description": "The Leyyo WebSocket server for Node.js: the ws area and its providers' base, message handlers, connections and rooms",
   "keywords": [
     "leyyo",
@@ -30,11 +30,6 @@
       "@leyyo/websocket-mono": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./testing/suite": {
-      "@leyyo/websocket-mono": "./src/testing/suite/index.ts",
-      "types": "./dist/testing/suite/index.d.ts",
-      "default": "./dist/testing/suite/index.js"
     }
   },
   "files": [
@@ -63,7 +58,6 @@
     "@leyyo/core": "^2.0.126",
     "@leyyo/util-retry": "^2.0.0",
     "@leyyo/server": "^2.0.16",
-    "vitest": "^5.0.0",
     "@leyyo/websocket-types": "^2.0.1"
   },
   "devDependencies": {
@@ -71,10 +65,5 @@
     "@leyyo/util-retry": "^2.0.0",
     "@leyyo/server": "^2.0.16",
     "@leyyo/websocket-types": "*"
-  },
-  "peerDependenciesMeta": {
-    "vitest": {
-      "optional": true
-    }
   }
 }

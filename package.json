@@ -24,6 +24,7 @@
   "workspaces": [
     "workspaces/types",
     "workspaces/base",
+    "workspaces/testing",
     "workspaces/ws",
     "workspaces/socketio",
     "workspaces/pubsub",
