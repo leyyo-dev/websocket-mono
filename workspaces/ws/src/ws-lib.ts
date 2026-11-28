@@ -1,6 +1,5 @@
 import type { IncomingMessage } from 'node:http';
 import { callLanguage, errorTexts, logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
-import type { HttpServerProvider } from '@leyyo/server';
 import {
   handshakeOf,
   InvalidMessageError,
@@ -10,6 +9,7 @@ import {
   type WsInbound,
   type WsSessions,
   type WsSetupOptions,
+  type WsUpgradeSource,
 } from '@leyyo/websocket';
 import { WebSocket, WebSocketServer, type RawData, type ServerOptions } from 'ws';
 
@@ -111,8 +111,8 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
   }
 
   /** Takes the upgrades of `fullPath` and starts the heartbeat. */
-  start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
-    http.addUpgrade({
+  start(upgrades: WsUpgradeSource, fullPath: string, sessions: WsSessions): void {
+    upgrades.addUpgrade({
       path: fullPath,
       handle: (request, socket, head) => {
         // A client that resets the connection while it is refused: without a listener its
@@ -197,7 +197,11 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
           client.close(code ?? 1000, reason);
         },
       },
-      handshakeOf(request),
+      handshakeOf({
+        url: request.url ?? '/',
+        headers: request.headers,
+        remoteAddress: request.socket.remoteAddress,
+      }),
     );
     client.on('message', (raw, isBinary) => {
       const message = this._read(raw, isBinary, send);

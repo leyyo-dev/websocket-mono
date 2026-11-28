@@ -9,6 +9,7 @@ import {
   OnMessage,
   WsController,
   wsServer,
+  handshakeOf,
   type WsAnswer,
   type WsRelay,
 } from '@leyyo/websocket';
@@ -411,5 +412,30 @@ describe('authentication settings', () => {
       error: { name: 'leyyo.websocket.MessageNotFoundError', params: { type: 'auth' } },
     });
     session.closed(1000, '');
+  });
+});
+
+describe('handshake', () => {
+  test('[websocket-t178] handshakeOf reads a neutral upgrade request: a path or a whole URL, headers in any case, the address', () => {
+    testMatch.same(
+      handshakeOf({
+        url: '/shop/ws?room=a&lang=tr',
+        headers: { Origin: 'https://shop.test', 'X-Tenant': ['t1', 't2'], absent: undefined },
+        remoteAddress: '10.0.0.7',
+      }),
+      {
+        path: '/shop/ws',
+        query: { room: 'a', lang: 'tr' },
+        headers: { origin: 'https://shop.test', 'x-tenant': 't1, t2' },
+        ip: '10.0.0.7',
+        peer: '10.0.0.7',
+      },
+    );
+    // A fetch runtime's whole URL, without a known address: no ip, no peer.
+    testMatch.same(handshakeOf({ url: 'https://shop.test/shop/ws', headers: {} }), {
+      path: '/shop/ws',
+      query: {},
+      headers: {},
+    });
   });
 });

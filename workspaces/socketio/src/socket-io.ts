@@ -1,5 +1,4 @@
 import { logger, type ProviderFactory } from '@leyyo/core';
-import type { HttpServerProvider } from '@leyyo/server';
 import {
   handshakeOf,
   WsProvider,
@@ -7,6 +6,7 @@ import {
   type WsAnswer,
   type WsSessions,
   type WsSetupOptions,
+  type WsUpgradeSource,
 } from '@leyyo/websocket';
 import { Server as Engine } from 'engine.io';
 import { Server, type ServerOptions, type Socket } from 'socket.io';
@@ -91,14 +91,14 @@ export class SocketIoProvider extends WsProvider<Server> {
   }
 
   /** Takes the upgrades of `fullPath` (Socket.IO clients add a trailing slash). */
-  start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void {
+  start(upgrades: WsUpgradeSource, fullPath: string, sessions: WsSessions): void {
     const engine = new Engine(this._options);
     this.native.bind(engine);
     this.native.on('connection', (socket) => {
       this._accept(socket, sessions);
     });
     for (const path of [fullPath, `${fullPath}/`]) {
-      http.addUpgrade({
+      upgrades.addUpgrade({
         path,
         handle: (request, socket, head) => {
           engine.handleUpgrade(request, socket, head);
@@ -133,7 +133,11 @@ export class SocketIoProvider extends WsProvider<Server> {
           socket.disconnect(true);
         },
       },
-      handshakeOf(socket.request),
+      handshakeOf({
+        url: socket.request.url ?? '/',
+        headers: socket.request.headers,
+        remoteAddress: socket.request.socket.remoteAddress,
+      }),
     );
     socket.onAny((type: string, ...args: unknown[]) => {
       const last = args.at(-1);

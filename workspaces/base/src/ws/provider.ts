@@ -1,7 +1,6 @@
-import type { IncomingMessage } from 'node:http';
 import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { PublicError } from '@leyyo/core';
-import type { HttpServerProvider } from '@leyyo/server';
+import type { HttpUpgrade } from '@leyyo/server';
 import { closeCodeCheck, WsConfig } from '../config/ws.config.ts';
 import { originCheck } from '@leyyo/server';
 import type { WsPlug } from './plug.ts';
@@ -200,25 +199,52 @@ export class WsSetup<
 const PATH = /^(\/[a-z0-9]+(-[a-z0-9]+)*)+$/;
 
 /**
- * The handshake of a Node upgrade request: its path, query and header values (one string each,
- * names in lower case), and the socket's address as `ip` and `peer`.
+ * The upgrade request a handshake is read from, whatever the runtime: on Node.js the parts of an
+ * `IncomingMessage` (`url`, `headers`, `socket.remoteAddress`), on a fetch runtime those of its
+ * `Request`.
  */
-export function handshakeOf(request: IncomingMessage): WsHandshake {
-  const url = new URL(request.url ?? '/', 'http://localhost');
+export interface WsUpgradeRequest {
+  /** The request's URL: its path and query (`/orders-api/ws?room=a`), or the whole URL. */
+  readonly url: string;
+  /** The header values by name, in any case; a header given several times as a list. */
+  readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;
+  /**
+   * The address of the connection (`socket.remoteAddress` on Node.js), which no header can
+   * change; unknown when left out.
+   */
+  readonly remoteAddress?: string | undefined;
+}
+
+/**
+ * Where a provider takes the upgrades of its path from (`WsProvider.start`): the HTTP server it
+ * shares its port with, `HttpServerProvider` of `@leyyo/server` on Node.js; a host of a fetch
+ * runtime may be another, its `HttpUpgrade` a variant of its own.
+ */
+export interface WsUpgradeSource {
+  /** Hands the upgrades of `upgrade.path` to `upgrade.handle`. */
+  addUpgrade(upgrade: HttpUpgrade): void;
+}
+
+/**
+ * The handshake of an upgrade request: its path, query and header values (one string each,
+ * names in lower case), and the connection's address as `ip` and `peer`.
+ */
+export function handshakeOf(request: WsUpgradeRequest): WsHandshake {
+  const url = new URL(request.url, 'http://localhost');
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(request.headers)) {
     if (value !== undefined) {
-      headers[name] = typeof value === 'string' ? value : value.join(', ');
+      headers[name.toLowerCase()] = typeof value === 'string' ? value : value.join(', ');
     }
   }
   return {
     path: url.pathname,
     query: Object.fromEntries(url.searchParams),
     headers,
-    // The socket's address, never a header's (`X-Forwarded-For` is the client's to choose).
-    ...(request.socket.remoteAddress === undefined
+    // The connection's address, never a header's (`X-Forwarded-For` is the client's to choose).
+    ...(request.remoteAddress === undefined
       ? {}
-      : { ip: request.socket.remoteAddress, peer: request.socket.remoteAddress }),
+      : { ip: request.remoteAddress, peer: request.remoteAddress }),
   };
 }
 
@@ -359,10 +385,10 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   }
 
   /**
-   * Starts taking connections on the upgrades of `fullPath` of the HTTP server and hands them to
-   * `sessions`; called once, before the HTTP server listens.
+   * Starts taking connections on the upgrades of `fullPath` of `upgrades` (the HTTP server) and
+   * hands them to `sessions`; called once, before the HTTP server listens.
    */
-  abstract start(http: HttpServerProvider, fullPath: string, sessions: WsSessions): void;
+  abstract start(upgrades: WsUpgradeSource, fullPath: string, sessions: WsSessions): void;
 
   /** Stops taking connections; the server has closed the open ones by then. */
   abstract close(): Promise<void>;

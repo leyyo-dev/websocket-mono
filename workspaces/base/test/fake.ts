@@ -1,6 +1,5 @@
 import type { ProviderFactory } from '@leyyo/core';
-import type { HttpServerProvider } from '@leyyo/server';
-import { WsProvider, WsSetup, type WsSetupOptions } from '@leyyo/websocket';
+import { WsProvider, WsSetup, type WsSetupOptions, type WsUpgradeSource } from '@leyyo/websocket';
 
 /**
  * A WebSocket provider that opens no socket: `started` keeps the path it was started on, and the
@@ -27,9 +26,9 @@ export class FakeWsProvider extends WsProvider<undefined> {
     super('fake', name, options.ws);
   }
 
-  start(http: HttpServerProvider, fullPath: string): void {
+  start(upgrades: WsUpgradeSource, fullPath: string): void {
     if (this._isUpgrading) {
-      http.addUpgrade({ path: fullPath, handle: () => undefined });
+      upgrades.addUpgrade({ path: fullPath, handle: () => undefined });
     }
     this.started = fullPath;
   }

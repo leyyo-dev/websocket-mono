@@ -28,6 +28,8 @@ export {
   type WsSessions,
   type WsSetupOptions,
   type WsSocket,
+  type WsUpgradeRequest,
+  type WsUpgradeSource,
 } from './ws/provider.ts';
 export { messageContract, WsApi, type WsApiOptions, type WsApiSpec } from './ws/ws-api.ts';
 export type {
