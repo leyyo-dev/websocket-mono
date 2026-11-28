@@ -631,6 +631,35 @@ every provider to `node:http`.
 
 **websocket-u180** websocket-t178, websocket-t179
 
+## The handlers of the application, not of the process (2026-11-28)
+
+**Situation.** A test starts an application with its own `classes`: the orders socket and the
+server host. The test file also imports another socket controller, which takes the same message
+type for another test. Mounting every controller defined in the process would fail the start on
+the duplicate type, or serve a handler the application never listed.
+
+**In NestJS.** A gateway is served when its module is imported into the testing module; a
+gateway outside the module graph is not, so the module graph decides.
+
+**What Leyyo offers.** `WsServerHost` mounts the `@WsController` classes of its application's
+container (`containerOf(this)`), and lazy controllers load into that container, as the HTTP
+server, the broker listeners and the scheduler do. `wsServer.mount({ container })` and
+`wsServer.mount({ controllers })` choose the same way by hand; `wsServer.mount()` takes the global
+container.
+
+```ts
+const lifecycle = testTool.lifecycle([WsServerHost, OrderSocket]);
+await lifecycle.start();
+wsServer.types; // ['orders.create']: the other socket of the file is not mounted
+```
+
+**What it brings.**
+
+- Two applications, or two tests, in one process serve only their own handlers.
+- The overrides of a test container reach the handlers, lazy ones included.
+
+**websocket-u182** websocket-t181
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story

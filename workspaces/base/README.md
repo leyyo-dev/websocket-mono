@@ -50,7 +50,14 @@ wsServer.toRoom('orders', 'orders.changed', order);
 ```
 
 `WsServerHost` mounts the handlers when the application gets ready and closes the connections
-when it drains. It registers a non-critical health check, `websocket-<name>` (the provider's name),
+when it drains. It mounts only the controllers of the application it runs in: the `@WsController`
+classes its container sees, never every controller defined in the process, and its lazy
+controllers load into that container. An application that lists its own `classes` (a test
+lifecycle, `testTool.lifecycle([...])`, too) lists its controllers there; a controller that is
+only imported is not served, which an application on the global container (`bootstrap` without
+`classes`) never notices. A hand mount chooses the same way: `wsServer.mount({ controllers })`
+mounts the given classes, `wsServer.mount({ container })` the controllers of that container, and
+`wsServer.mount()` those of the global container. It registers a non-critical health check, `websocket-<name>` (the provider's name),
 through `healthChecks` of `@leyyo/core`: it fails with `WsServerUnavailableError` while no server
 takes connections (not mounted, or closing) and with `WsRelayUnavailableError` while a relay is set
 up but has not started (broadcasts and room messages reach only this pod meanwhile). Providers run the shared tests of `@leyyo/websocket-testing` (`wsSuite`).
