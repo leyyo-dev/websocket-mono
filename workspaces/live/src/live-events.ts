@@ -1,4 +1,13 @@
-import { asl, callHandler, config, hub, logger, permissionCheck } from '@leyyo/core';
+import {
+  asl,
+  backgroundWork,
+  callHandler,
+  config,
+  hub,
+  logger,
+  permissionCheck,
+  type StopWork,
+} from '@leyyo/core';
 import {
   UnauthenticatedConnectionError,
   wsCall,
@@ -85,7 +94,8 @@ export class LiveEvents {
   private _buffer = new LiveBuffer({ size: 1, maxAgeMs: 0 });
   /** What drops the needs of the hub. */
   private _needs: (() => void)[] = [];
-  private _sweep: NodeJS.Timeout | undefined;
+  /** Stops the loop that prunes the buffer. */
+  private _sweep: StopWork | undefined;
 
   /** Takes the declared topics. */
   constructor(private readonly _options: WsLiveEvents) {}
@@ -108,13 +118,14 @@ export class LiveEvents {
       );
     }
     if (bufferMs > 0) {
-      this._sweep = setInterval(
+      // On `backgroundWork` of `@leyyo/core`: it never keeps the process alive.
+      this._sweep = backgroundWork.every(
+        'leyyo.websocket.live.sweep',
+        Math.max(bufferMs, 1000),
         () => {
           this._buffer.prune();
         },
-        Math.max(bufferMs, 1000),
       );
-      this._sweep.unref();
     }
   }
 
@@ -124,7 +135,7 @@ export class LiveEvents {
       drop();
     }
     this._needs = [];
-    clearInterval(this._sweep);
+    this._sweep?.();
     this._sweep = undefined;
     this._buffer.clear();
   }

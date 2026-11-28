@@ -1,5 +1,13 @@
 import type { IncomingMessage } from 'node:http';
-import { callLanguage, errorTexts, logger, toErrorResult, type ProviderFactory } from '@leyyo/core';
+import {
+  backgroundWork,
+  callLanguage,
+  errorTexts,
+  logger,
+  toErrorResult,
+  type ProviderFactory,
+  type StopWork,
+} from '@leyyo/core';
 import {
   handshakeOf,
   InvalidMessageError,
@@ -79,7 +87,8 @@ const textOf = (raw: RawData): string =>
 export class WsLibProvider extends WsProvider<WebSocketServer> {
   readonly native: WebSocketServer;
   readonly library = 'ws';
-  private _heartbeat: NodeJS.Timeout | undefined;
+  /** Stops the loop that pings the connections. */
+  private _heartbeat: StopWork | undefined;
   private readonly _alive = new WeakSet<WebSocket>();
 
   /** The setup of a ws server: `.wsLib(...)`, `.ws(...)`, `.attach()`. */
@@ -129,10 +138,14 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
         });
       },
     });
-    this._heartbeat = setInterval(() => {
-      this._beat();
-    }, this.pingIntervalMs);
-    this._heartbeat.unref();
+    // On `backgroundWork` of `@leyyo/core`: it never keeps the process alive.
+    this._heartbeat = backgroundWork.every(
+      'leyyo.websocket.ws.heartbeat',
+      this.pingIntervalMs,
+      () => {
+        this._beat();
+      },
+    );
   }
 
   /**
@@ -140,7 +153,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
    * at most `closeTimeoutMs`, then cuts the ones still open.
    */
   async close(): Promise<void> {
-    clearInterval(this._heartbeat);
+    this._heartbeat?.();
     this._heartbeat = undefined;
     const deadline = setTimeout(() => {
       for (const client of this.native.clients) {

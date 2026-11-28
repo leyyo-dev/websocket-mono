@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { retryTool } from '@leyyo/util-retry';
 import {
+  backgroundWork,
   type AnyClass,
   asl,
   callHandler,
@@ -44,6 +45,7 @@ import {
   toErrorResult,
   token,
   testResets,
+  type StopWork,
 } from '@leyyo/core';
 import { HttpServerProvider } from '@leyyo/server';
 import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
@@ -491,7 +493,7 @@ class WsServerImpl implements WsServer {
   /** The relay that was started, until the server closes. */
   private _relay: WsRelay | undefined;
   /** The next try to start the relay, while one waits. */
-  private _relayRetry: NodeJS.Timeout | undefined;
+  private _relayRetry: StopWork | undefined;
   /** Tries to start the relay that failed in a row: the wait before the next one grows with them. */
   private _relayFailures = 0;
   /** When a message that reached only this pod (the relay not started) was warned about last. */
@@ -883,7 +885,7 @@ class WsServerImpl implements WsServer {
       const deadline = Date.now() + (this._provider?.drainTimeoutMs ?? 10_000);
       const relay = this._relay;
       this._relay = undefined;
-      clearTimeout(this._relayRetry);
+      this._relayRetry?.();
       this._relayRetry = undefined;
       this._relayFailures = 0;
       if (relay !== undefined) {
@@ -956,7 +958,7 @@ class WsServerImpl implements WsServer {
     this._connections = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
-    clearTimeout(this._relayRetry);
+    this._relayRetry?.();
     this._relayRetry = undefined;
     this._relayFailures = 0;
     this._localWarnedAt = 0;
@@ -1158,7 +1160,9 @@ class WsServerImpl implements WsServer {
       e,
       { failures: this._relayFailures, retryInMs: waitMs },
     );
-    this._relayRetry = setTimeout(() => {
+    // On `backgroundWork` of `@leyyo/core`: a wait for the relay never keeps the process alive. It
+    // is not deferred work: the stop need not wait for a relay that would only be stopped again.
+    this._relayRetry = backgroundWork.retryLater('leyyo.websocket.WsServer.relay', waitMs, () => {
       this._relayRetry = undefined;
       if (this._isClosing || this._relay !== undefined || this._provider?.relay !== relay) {
         return;
@@ -1175,9 +1179,7 @@ class WsServerImpl implements WsServer {
           this._retryRelay(relay, again);
         },
       );
-    }, waitMs);
-    // A wait for the relay never keeps the process alive.
-    this._relayRetry.unref();
+    });
   }
 
   /** Warns, at most once a minute, that a message reached only this pod: the relay has not started. */
