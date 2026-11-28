@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/websocket",
-  "version": "2.0.30",
+  "version": "2.0.31",
   "description": "The Leyyo WebSocket server for Node.js: the ws area and its providers' base, message handlers, connections and rooms",
   "keywords": [
     "leyyo",
     "websocket",
     "ws",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/websocket-socketio",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The Socket.IO server of the Leyyo platform: Socket.IO serves the message handlers of @leyyo/websocket",
   "keywords": [
     "leyyo",
     "websocket",
     "socket-io",
     "provider",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
