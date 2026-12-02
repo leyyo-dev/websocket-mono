@@ -1309,18 +1309,31 @@ class WsServerImpl implements WsServer {
   /** Runs the connect handlers; the first error closes the connection (1008). */
   private async _connect(connection: Connection, within: Within): Promise<boolean> {
     let isOpen = true;
+    // The claims a security middleware of an `@OnConnect` handler verified (`@Authenticate` writes
+    // them): the connection is closed when they expire, as after an `auth` message (finding
+    // 12b-37 of the review of 2026-11-30). Read inside `within`, where the handlers wrote them.
+    let claims: Readonly<Record<string, unknown>> | undefined;
     await within(async () => {
       for (const plan of this._connects) {
-        const result = await plan.invoke(undefined, localOf(connection));
+        let context: HandlerContext | undefined;
+        const local = localOf(connection);
+        const result = await plan.invoke(undefined, (ctx) => {
+          local(ctx);
+          context = ctx;
+        });
         if (!result.ok) {
           this._logFailure(result);
           connection.close(1008, result.body.name);
           isOpen = false;
           return;
         }
+        claims = context?.find(AUTH_CLAIMS) ?? claims;
       }
     });
     connection.isReady = !connection.isClosed && isOpen;
+    if (connection.isReady && claims !== undefined) {
+      this._expireAt(connection, expiryOf(claims));
+    }
     return isOpen;
   }
 
@@ -1354,8 +1367,11 @@ class WsServerImpl implements WsServer {
     let answer: WsAnswer;
     // The language of the answer, read where its texts were written.
     let read = readLanguage;
+    let isAuthRejected = false;
     if (message.type === 'auth' && this._authenticates.length > 0) {
-      answer = await this._auth(connection, message.data);
+      const auth = await this._auth(connection, message.data);
+      answer = auth.answer;
+      isAuthRejected = auth.isRejected;
     } else if (this._isAuthRequired && !connection.isAuthenticated) {
       // Before the connection authenticated: no handler, and no word of which types have one.
       const result = toErrorResult(new UnauthenticatedConnectionError(), asl.correlationId);
@@ -1401,6 +1417,11 @@ class WsServerImpl implements WsServer {
       }
     }
     this._answer(connection, message, answer);
+    if (isAuthRejected && !connection.isClosed) {
+      // A refused handler may have written a part of the new identity into the connection's
+      // context; the connection never goes on with it (finding 12b-38 of the review of 2026-11-30).
+      connection.close(this._authCloseCode, 'authentication rejected');
+    }
   }
 
   /**
@@ -1600,10 +1621,16 @@ class WsServerImpl implements WsServer {
    * headers of `credentialHeaders`, as texts: the `@OnAuthenticate` handlers run with them as
    * `CALL_REQUEST`, in the connection's context. When all pass, they replace those headers of the
    * connection's request, so its next messages are verified with them, and the connection is
-   * authenticated, and it is closed when they expire (`exp` of the verified claims); the first
-   * error is the answer otherwise, and the connection keeps what it had.
+   * authenticated, and it is closed when they expire (`exp` of the verified claims). A message of
+   * another shape is answered with its error and the connection keeps what it had; a handler that
+   * refuses is answered with its error and the connection is closed after the answer
+   * (`isRejected`, `WS_AUTH_CLOSE_CODE`): the refused handlers ran in the connection's context and
+   * may have left a part of the identity there.
    */
-  private async _auth(connection: Connection, data: unknown): Promise<WsAnswer> {
+  private async _auth(
+    connection: Connection,
+    data: unknown,
+  ): Promise<{ readonly answer: WsAnswer; readonly isRejected: boolean }> {
     const allowed = this._provider?.credentialHeaders ?? ['authorization'];
     const entries =
       typeof data === 'object' && data !== null && !Array.isArray(data)
@@ -1620,10 +1647,13 @@ class WsServerImpl implements WsServer {
         new InvalidCredentialsMessageError({ allowed: allowed.join(',') }),
         asl.correlationId,
       );
-      return withLanguage(
-        result.ok ? { data: result.body } : { error: result.body },
-        readLanguage(),
-      );
+      return {
+        answer: withLanguage(
+          result.ok ? { data: result.body } : { error: result.body },
+          readLanguage(),
+        ),
+        isRejected: false,
+      };
     }
     const request: CallRequest = {
       ...connection.request,
@@ -1644,20 +1674,20 @@ class WsServerImpl implements WsServer {
       });
       if (!result.ok) {
         this._logFailure(result);
-        return withLanguage({ error: result.body }, read());
+        return { answer: withLanguage({ error: result.body }, read()), isRejected: true };
       }
       // The claims its security middleware verified (`@Authenticate` writes them).
       claims = context?.find(AUTH_CLAIMS) ?? claims;
     }
     if (connection.isClosed) {
-      return { data: false };
+      return { answer: { data: false }, isRejected: false };
     }
     connection.request = request;
     connection.isAuthenticated = true;
     clearTimeout(connection.authTimer);
     connection.authTimer = undefined;
     this._expireAt(connection, expiryOf(claims));
-    return { data: true };
+    return { answer: { data: true }, isRejected: false };
   }
 
   /**

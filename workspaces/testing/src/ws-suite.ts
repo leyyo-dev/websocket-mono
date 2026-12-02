@@ -137,11 +137,30 @@ const languageDef = defineEnricher({
   },
 });
 const SuiteLanguage = languageDef.factory(() => languageDef.decorate());
+
+/**
+ * Verifies the credentials of the upgrade request on connect, as a security scheme on an
+ * `@OnConnect` handler does: `Bearer good-ttl-<n>` writes claims that expire in `n` seconds; a
+ * connection without such a header passes without claims.
+ */
+const connectClaimsDef = defineEnricher({
+  fqn: 'leyyo.websocket.suite.ConnectClaims',
+  contexts: ['ws'],
+  callback: (ctx: HandlerContext) => {
+    const header = ctx.find(CALL_REQUEST)?.headers['authorization'] ?? '';
+    const ttl = /^Bearer good-ttl-(\d+)$/.exec(header)?.[1];
+    if (ttl !== undefined) {
+      ctx.set(AUTH_CLAIMS, { sub: 'suite', exp: Date.now() / 1000 + Number(ttl) });
+    }
+  },
+});
+const SuiteConnectClaims = connectClaimsDef.factory(() => connectClaimsDef.decorate());
 const left: string[] = [];
 
 @WsController()
 class SuiteSocket {
   @OnConnect()
+  @SuiteConnectClaims()
   @NoInput()
   joined(_input: undefined, ctx: HandlerContext): void {
     const connection = ctx.get(WS_CONNECTION);
@@ -401,15 +420,7 @@ export function wsSuite(
         isAuthenticated: true,
         signedIn: { token: 'Bearer good-1', wasAuthenticated: false },
       });
-      // A token the handler refuses is answered with its error; the connection keeps what it had.
-      testMatch.like(await client.request('auth', { authorization: 'Bearer bad' }), {
-        // The status travels beside the params; the error's own `$` params never leave.
-        error: {
-          name: 'BadTokenError',
-          status: 401,
-          params: { middleware: 'leyyo.websocket.suite.Token' },
-        },
-      });
+      // A message of another shape is answered with its error; the connection keeps what it had.
       for (const wrong of [{ cookie: 'x' }, { authorization: 7 }, {}, 'Bearer x']) {
         testMatch.like(await client.request('auth', wrong), {
           error: { name: 'leyyo.websocket.InvalidCredentialsMessageError' },
@@ -424,7 +435,29 @@ export function wsSuite(
         authorization: 'Bearer good-2',
         signedIn: { token: 'Bearer good-2', wasAuthenticated: true },
       });
-      client.close();
+      // A token the handler refuses is answered with its error, then the connection is closed: the
+      // refused handler may have left a part of the new identity in its context.
+      const closed = client.closed;
+      testMatch.like(await client.request('auth', { authorization: 'Bearer bad' }), {
+        // The status travels beside the params; the error's own `$` params never leave.
+        error: {
+          name: 'BadTokenError',
+          status: 401,
+          params: { middleware: 'leyyo.websocket.suite.Token' },
+        },
+      });
+      assert.equal(await closed, client.hasCloseCodes ? 1008 : undefined);
+    });
+
+    test(`[websocket-t183] a connection whose identity was verified on connect is closed when it expires (1008)`, async () => {
+      // The abuse case: a token checked once by the connect handler must not keep the connection
+      // open past its expiry, with no auth message ever sent.
+      const verified = await open('gus', { authorization: 'Bearer good-ttl-1' });
+      const plain = await open('hal');
+      testMatch.same(await verified.request('ping', { at: 1 }), { data: { at: 1 } });
+      assert.equal(await verified.closed, verified.hasCloseCodes ? 1008 : undefined);
+      testMatch.same(await plain.request('ping', { at: 2 }), { data: { at: 2 } });
+      plain.close();
     });
 
     test(`[websocket-t41] a type without a handler answers in the language the application's middleware set`, async () => {
@@ -566,10 +599,6 @@ export function wsAuthSuite(
       client.emit('orders.one', { orderId: 7 });
       testMatch.like(await error, { name: 'leyyo.websocket.UnauthenticatedConnectionError' });
       testMatch.same(await client.request('ping', { at: 1 }), { data: { at: 1 } });
-      testMatch.like(await client.request('auth', { authorization: 'Bearer bad' }), {
-        error: { name: 'BadTokenError' },
-      });
-      testMatch.like(await client.request('orders.one', { orderId: 7 }), unauthenticated);
       testMatch.same(await client.request('auth', { authorization: 'Bearer good' }), {
         data: true,
       });
@@ -577,6 +606,13 @@ export function wsAuthSuite(
         data: { id: 7, user: 'ada' },
       });
       client.close();
+      // A refused token closes the connection after its answer, also before it authenticated.
+      const refused = await open('ada');
+      const closed = refused.closed;
+      testMatch.like(await refused.request('auth', { authorization: 'Bearer bad' }), {
+        error: { name: 'BadTokenError' },
+      });
+      assert.equal(await closed, refused.hasCloseCodes ? 1008 : undefined);
     });
 
     test(`[websocket-t48] no send, broadcast or room message reaches a connection before it authenticated`, async () => {

@@ -224,8 +224,12 @@ not with one-time tickets in the URL.
   otherwise).
 - When every handler passes, the credentials replace those of the connection's request, the
   connection is authenticated (`WsConnection.isAuthenticated`, the deadline stops) and the answer
-  is `true`; the first error is the answer otherwise, and the connection keeps its credentials and
-  its state. The handlers run in the connection's context (values they set reach every later
+  is `true`. A message of another shape is answered with its error and the connection keeps its
+  credentials and its state. A handler that refuses is answered with its error and the connection
+  is closed after the answer (`WS_AUTH_CLOSE_CODE`, `authentication rejected`; 2026-12-02, finding
+  12b-38 of the review of 2026-11-30): the handlers run in the connection's context, so a refused
+  one may have written a part of the new identity there, and the core has no way to undo the writes
+  of a context (a fork whose values are moved on success would need one). The handlers run in the connection's context (values they set reach every later
   message) and again for every `auth` (a new token before the old one expires); they are the hook
   once a connection authenticated, `isAuthenticated` telling a first time from a refresh.
 - Without an `@OnAuthenticate` handler the server takes no `auth` message (`MessageNotFoundError`
@@ -241,7 +245,9 @@ not with one-time tickets in the URL.
   authenticated. Without `isAuthRequired` a connection is served as soon as its `@OnConnect`
   handlers passed, and each message's own `@Authenticate` decides.
 - `@OnConnect` still runs at the upgrade, before any `auth`, with the upgrade request only; it
-  does not authenticate (leave `@Authenticate` off it).
+  does not authenticate (leave `@Authenticate` off it). When a security middleware on it verified
+  claims (`AUTH_CLAIMS`) with `exp`, the connection is closed at that time like after an `auth`
+  (2026-12-02, finding 12b-37 of the review of 2026-11-30); it is not marked authenticated.
 - The deadline closes with `WS_AUTH_CLOSE_CODE` (1008, policy violation, by default), reason
   `authentication timeout`; a refused `auth` does not stop it.
 - Each message's `@Authenticate` still verifies the current credentials, so a token revoked while
@@ -249,7 +255,7 @@ not with one-time tickets in the URL.
   handlers verified (`AUTH_CLAIMS`) carry `exp` (2026-11-15), the connection is closed at that
   time (`WS_AUTH_CLOSE_CODE`, `credentials expired`), so broadcasts and room messages stop with the token; an
   `auth` with new credentials before it moves the time (or clears it, for credentials without an
-  expiry). A refused `auth` leaves it as it was. Always on: there is no setting.
+  expiry). A refused `auth` closes the connection. Always on: there is no setting.
 
 ## Close code of credentials
 

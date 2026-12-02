@@ -246,8 +246,11 @@ message's credentials as `CALL_REQUEST` of `@leyyo/core`. When every handler pas
 credentials replace those headers of the connection (only the headers of `credentialHeaders` of
 `.ws(...)`, `['authorization']` by default, as texts; anything else is
 `InvalidCredentialsMessageError`), the connection is authenticated
-(`ctx.get(WS_CONNECTION).isAuthenticated`) and the answer is `true`. The first error is the answer
-otherwise (401 for a bad token), and the connection keeps what it had. The handler runs in the
+(`ctx.get(WS_CONNECTION).isAuthenticated`) and the answer is `true`. A message of another shape
+is answered with its error and the connection keeps what it had. A handler that refuses (401 for
+a bad token) is answered with its error, then the connection is closed (`WS_AUTH_CLOSE_CODE`,
+`authentication rejected`): the refused handler ran in the connection's context and may have left
+a part of the new identity there; the client connects again with a good token. The handler runs in the
 connection's context, so the values it sets (the user) reach every later message; it is also the
 place to act once the connection authenticated (join the user's room). Without an
 `@OnAuthenticate` handler the server takes no `auth` message (`MessageNotFoundError`).
@@ -290,7 +293,9 @@ connection closed for its credentials:
 
 Either needs an `@OnAuthenticate` handler (`leyyo.websocket.no-authenticate` at mount otherwise).
 `@OnConnect` runs at the upgrade, before any `auth` message, with the upgrade request only: leave
-`@Authenticate` off it and authenticate in `@OnAuthenticate`. A failing `@OnConnect` closes the
+`@Authenticate` off it and authenticate in `@OnAuthenticate`. When a security middleware on an
+`@OnConnect` handler verified the upgrade's credentials anyway, the connection is closed when its
+claims expire (`exp`), as after an `auth` message. A failing `@OnConnect` closes the
 connection (1008); until the `@OnConnect` handlers passed, no send, broadcast or room message
 reaches the connection.
 
