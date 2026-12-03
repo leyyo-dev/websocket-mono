@@ -68,11 +68,15 @@ class LiveSocket {
 }
 
 class UserQuery {
-  @Query() @Field('leyyo.core.PlainText | undefined') expand: string | undefined;
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  expand: string | undefined;
 }
 
 class NewUser {
-  @Body() @Field('leyyo.core.PlainText') name!: string;
+  @Body()
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 /** Releases the slow route. */

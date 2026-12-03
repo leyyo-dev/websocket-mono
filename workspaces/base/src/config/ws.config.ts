@@ -51,8 +51,12 @@ export const closeCodeCheck: CloseCodeCheck = new CloseCodeCheckImpl();
     closeCodeCheck.isAuthCode(values['authCloseCode']),
 })
 export class WsConfig {
-  @Field('leyyo.core.Integer') authTimeoutMs = 0;
-  @Field('boolean') isAuthRequired = false;
-  @Field('leyyo.core.Integer') authCloseCode = 1008;
-  @Field('boolean') shouldCloseUnsecuredHandlers = true;
+  @Field('leyyo.core.Integer')
+  authTimeoutMs = 0;
+  @Field('boolean')
+  isAuthRequired = false;
+  @Field('leyyo.core.Integer')
+  authCloseCode = 1008;
+  @Field('boolean')
+  shouldCloseUnsecuredHandlers = true;
 }

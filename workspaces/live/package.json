@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-live",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "Live on the Leyyo WebSocket server: calls of the HTTP routes up through the socket, record events down to the connections that subscribed",
   "keywords": [
     "leyyo",

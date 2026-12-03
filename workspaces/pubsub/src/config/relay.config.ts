@@ -12,13 +12,18 @@ import { Config, Field, Secret } from '@leyyo/core';
 @Config('leyyo.websocket.pubsub.WsRelayConfig', { prefix: 'WS_RELAY' })
 export class WsRelayConfig {
   /** `WS_RELAY_KEY`: the key of the pods of the service, at least 32 bytes. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() key: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  key: string | undefined;
   /** `WS_RELAY_PREVIOUS_KEY`: the key before it, still accepted while a rotation runs. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() previousKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  previousKey: string | undefined;
   /**
    * `WS_RELAY_IS_UNSIGNED_ALLOWED`: lets a relay without `WS_RELAY_KEY` start and take unsigned
    * messages (with a developer warning); `false` by default, so a relay without a key is refused.
    * Only for a single-tenant private network where nothing but the pods can publish on the channel.
    */
-  @Field('boolean | undefined') isUnsignedAllowed: boolean | undefined;
+  @Field('boolean | undefined')
+  isUnsignedAllowed: boolean | undefined;
 }
