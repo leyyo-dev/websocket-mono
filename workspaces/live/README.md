@@ -90,7 +90,7 @@ call and subscription runs as the connection's caller, who authenticates with th
 - The caller is the connection: its request's headers, with the credentials of its `auth`
   message. A message may set only the headers of `WS_LIVE_CALL_HEADERS` (`virtualCallHeaders` of
   `@leyyo/common-http`, the rules of a bulk entry); never `authorization`, `cookie`, `host`, the
-  forwarding or trace headers. The upgrade's cookies reach a call only by
+  forwarding or trace headers (websocket-t187, websocket-t125). The upgrade's cookies reach a call only by
   `WS_LIVE_INHERITED_COOKIES`. The call's `ip` and `peer` are the upgrade socket's address, so
   the routes' address checks (`@leyyo/caller-ip`) see the connection as on HTTP.
 - Refused before the route: `GET`, `HEAD`, `OPTIONS` with a body (400,
@@ -100,7 +100,7 @@ call and subscription runs as the connection's caller, who authenticates with th
   answered with 406 (`LiveStreamNotAcceptableError`): `dispatch` reads such a stream to its end, so
   an endless one ends only at the server's buffer timeout; keep streams on HTTP.
 - The answer keeps only the result headers safe in JSON (`etag`, `location`,
-  `content-language`, ...; never `set-cookie`), in lower case.
+  `content-language`, ...; never `set-cookie`), in lower case (websocket-t128).
 - Each call has a correlation id of its own; the connection's id stays in the call fields
   (`connectionId` of `wsCall`).
 - At the expiry of the connection's token (`exp` of its claims) no new message is taken, the

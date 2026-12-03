@@ -15,6 +15,7 @@ import {
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
+  OnAuthenticate,
   OnConnect,
   OnMessage,
   WsController,
@@ -188,6 +189,32 @@ describe('a lazy controller', () => {
       error: { name: HIDDEN_ERROR_NAME },
     });
     assert.ok(lines.some((l) => hasError(l, 'leyyo.websocket.lazy-types-mismatch')));
+    testMatch.same(closes, []);
+    session.closed(1000, '');
+  });
+
+  test('[websocket-t185] with isAuthRequired a connection that has not authenticated never loads the class', async () => {
+    const unit = lazyUnit();
+    wsServer.lazy(unit.fqn, { types: [unit.type] });
+    @WsController()
+    class SignInSocket {
+      @OnAuthenticate()
+      authenticated(): void {
+        return undefined;
+      }
+    }
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().ws({ isAuthRequired: true }).attach();
+    wsServer.mount({ controllers: [SignInSocket] });
+    const { session, closes } = connect();
+    testMatch.like(await ask(session, unit.type, 'a'), {
+      error: { name: 'leyyo.websocket.UnauthenticatedConnectionError', status: 401 },
+    });
+    await testTool.settle(10);
+    assert.equal(unit.imports, 0);
+    testMatch.same(await ask(session, 'auth', { authorization: 'Bearer x' }), { data: true });
+    testMatch.same(await ask(session, unit.type, 'b'), { data: 'built b' });
+    assert.equal(unit.imports, 1);
     testMatch.same(closes, []);
     session.closed(1000, '');
   });

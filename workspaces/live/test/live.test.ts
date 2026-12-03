@@ -321,6 +321,31 @@ describe('Live on a real port', () => {
     client.close();
   });
 
+  test('[websocket-t187] a message never sets authorization, cookie, host, the forwarding or trace headers', async () => {
+    const client = await open('ada.t1');
+    for (const [name, value] of [
+      ['authorization', 'Bearer bob.t1'],
+      ['Cookie', 'session=other'],
+      ['host', 'evil.test'],
+      ['forwarded', 'for=203.0.113.7'],
+      ['x-forwarded-for', '203.0.113.7'],
+      ['x-real-ip', '203.0.113.7'],
+      ['traceparent', '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'],
+      ['baggage', 'tenant=t2'],
+    ] as const) {
+      testMatch.like(
+        await client.request('http', {
+          method: 'GET',
+          path: '/app/users/me',
+          headers: { [name]: value },
+        }),
+        { data: { status: 400, body: { name: 'leyyo.websocket.live.LiveHeaderNotAllowedError' } } },
+        name,
+      );
+    }
+    client.close();
+  });
+
   test('[websocket-t130] subscribe needs an authenticated caller who may list the topic’s entity, and a declared topic', async () => {
     const anonymous = await open();
     testMatch.like(await anonymous.request('subscribe', { topics: ['user.record-updated'] }), {

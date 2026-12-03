@@ -52,7 +52,7 @@ wsServer.toRoom('orders', 'orders.changed', order);
 `WsServerHost` mounts the handlers when the application gets ready and closes the connections
 when it drains. It mounts only the controllers of the application it runs in: the `@WsController`
 classes its container sees, never every controller defined in the process, and its lazy
-controllers load into that container. An application that lists its own `classes` (a test
+controllers load into that container (websocket-t181). An application that lists its own `classes` (a test
 lifecycle, `testTool.lifecycle([...])`, too) lists its controllers there; a controller that is
 only imported is not served, which an application on the global container (`bootstrap` without
 `classes`) never notices. A hand mount chooses the same way: `wsServer.mount({ controllers })`
@@ -231,7 +231,7 @@ socket.on('orders.changed', (data) => reload(data.id)); // data: OrderChanged
 ## Authentication
 
 Credentials never travel in the URL (no `?--authorization=` in the query: URLs end up in access
-logs), and a browser cannot set headers on a WebSocket. A client authenticates with its first
+logs), and a browser cannot set headers on a WebSocket (websocket-t184). A client authenticates with its first
 message after the upgrade instead, the reserved `auth` message:
 
 ```jsonc
@@ -302,7 +302,7 @@ reaches the connection.
 The upgrade request is the caller's request of every message (`CALL_REQUEST` of `@leyyo/core`):
 its headers, its query and the socket's address as both `ip` and `peer`. A client's
 `X-Forwarded-For` never changes `peer`, which `@leyyo/caller-ip` (rate limits `by: 'ip'`, address
-lists, geo) and the trusted gateways of `@leyyo/caller-gateway` read.
+lists, geo) and the trusted gateways of `@leyyo/caller-gateway` read (websocket-t169).
 
 The caller middleware run for each message too:
 `@CallerLanguage` of `@leyyo/caller-language` sets the language from the `Accept-Language` of the
@@ -332,12 +332,12 @@ close handshakes; the connections still open after it are cut. The relay is stop
 within the same `drainTimeoutMs`: one that fails to stop is logged, one that does not stop in time
 is logged and left behind, and the rest still closes. A handler (a message, `@OnConnect` or
 `@OnDisconnect` handler) may close the server itself (`await wsServer.close()`): the close waits
-for every other handler, never for the one that called it, which waits for the close.
+for every other handler, never for the one that called it, which waits for the close (websocket-t73).
 
 A relay (`relay` of `.ws(...)`) is started right after the handlers are mounted. One that cannot
 start (its pub/sub connection is down) does not stop the start: it is logged and tried again with
 a growing wait (1 s doubled up to 30 s, spread by ±20 % through `@leyyo/util-retry`, planned on `backgroundWork` of `@leyyo/core`; the stop of the application does not wait for a try of a relay it would only stop again) until it starts or the server closes, and meanwhile
-`broadcast` and `toRoom` reach only this pod's connections, with a warning at most once a minute.
+`broadcast` and `toRoom` reach only this pod's connections, with a warning at most once a minute (websocket-t58).
 A relay set up wrong (a `DeveloperError` from its start) fails the start and is not tried again.
 
 Plugs (`plugs` of `.ws(...)`, a `WsPlug` each) take messages of their own types beside the
@@ -426,19 +426,19 @@ wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] });
   ones find it loaded, and the load is logged at `info` (`lazy websocket controller loaded`, with
   `loadMs`). The message contract (`@WsApi`) and the security of the handlers (see "Handlers
   without security") are checked then, on the loaded class. With `isAuthRequired`, a connection
-  that has not authenticated is refused before any handler (401), so it never loads the class.
+  that has not authenticated is refused before any handler (401), so it never loads the class (websocket-t185).
 - **A failed load** fails that message like a failing handler, never the connection: the message
   is answered with the hidden `leyyo.core.InternalError` (an `error` frame for a message without
   `id`), logged (`a lazy websocket controller could not be loaded`) and counted `error` in
   `websocket_messages_total`; the connection stays open and the next message of its types loads
-  again. A module that does not load gives `leyyo.websocket.lazy-load-failed` (with its cause), a
+  again (websocket-t175). A module that does not load gives `leyyo.websocket.lazy-load-failed` (with its cause), a
   target that is no class of `@WsController` `leyyo.websocket.lazy-not-a-controller`, a class whose
   `@OnMessage` types differ from the declared ones `leyyo.websocket.lazy-types-mismatch` (with the
   `unhandled` and `undeclared` types), and a class with a connection handler
   `leyyo.websocket.lazy-lifecycle-handler`.
 - **Imported early.** A class that other code imports before the start is still the lazy
   controller: it is compiled when its first message comes, never mounted as an eager one too; a
-  connection handler on it then stops the start (`leyyo.websocket.lazy-lifecycle-handler`). A class
+  connection handler on it then stops the start (`leyyo.websocket.lazy-lifecycle-handler`; websocket-t174, websocket-t176). A class
   of `@WsController` that `wsServer.lazy` does not name stays eager.
 - **What stays eager.** The transport library (`ws`, Socket.IO) loads at start whatever the
   controllers are: `native` is used before any connection, the packages re-export values of the
@@ -465,7 +465,7 @@ provider:
   `url` (a path and query, `/orders-api/ws?room=a`, or a whole URL as a fetch `Request` gives it),
   `headers` (names in any case, read in lower case; a header given several times as a list,
   joined with `, `) and `remoteAddress`, the connection's address that becomes `ip` and `peer`
-  (left out, the handshake has neither). It never reads an address from a header.
+  (left out, the handshake has neither). It never reads an address from a header (websocket-t169).
 
 ```ts
 handshakeOf({
@@ -491,7 +491,7 @@ a handler or a metric. `error` carries the error of a message sent without askin
 
 `wsMetrics` measures the server through `metricFactory` of `@leyyo/core`. `@leyyo/app-infra` plugs
 into this contract when the application imports it, so the metrics show on `/infra/metrics`; the
-package never imports it:
+package never imports it (websocket-t186):
 
 | Metric                     | Kind    | Labels           |
 | -------------------------- | ------- | ---------------- |
@@ -501,7 +501,7 @@ package never imports it:
 `connection` is the name of the `ws` provider (its technology by default: `ws-lib` for
 `WsLibProvider`, `socket-io` for `SocketIoProvider`; the health check is then `websocket-ws-lib`
 or `websocket-socket-io`), `default` before one is mounted. `type` is a message type of `@OnMessage`; a type no handler takes is
-counted as `unknown`, so a client never makes a label of its own. `result` is `ok` or `error`.
+counted as `unknown`, so a client never makes a label of its own (websocket-t51). `result` is `ok` or `error`.
 Without a metrics package plugged into the core (the application imports no `@leyyo/app-infra`)
 nothing is measured.
 

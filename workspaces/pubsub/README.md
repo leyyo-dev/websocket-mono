@@ -61,7 +61,7 @@ await wsServer.toRoom('users.42', 'orders.order-shipped', { orderId }); // on wh
   message is signed and one without a valid signature is dropped, at most one warning a minute:
   whoever may publish on the channel but has no key cannot reach the browsers. Every pod of the
   service needs the same key. A signature is taken once per process, so one relay per channel and
-  process. Without the key the relay does not start: its start fails with the `DeveloperError`
+  process (websocket-t188). Without the key the relay does not start: its start fails with the `DeveloperError`
   `leyyo.websocket.pubsub.missing-relay-key`, and so does the start of the server. Only on a
   single-tenant private network, where nothing but the pods of the service can publish on the
   channel, opt in to an unsigned relay with `WS_RELAY_IS_UNSIGNED_ALLOWED=true` or
@@ -70,8 +70,8 @@ await wsServer.toRoom('users.42', 'orders.order-shipped', { orderId }); // on wh
 - When the pub/sub connection is down as the server starts (an optional one), the relay cannot
   start: the start goes on, the server tries the relay again with a growing wait (1 s doubled up
   to 30 s, spread by ±20 %) until it starts, and meanwhile broadcasts and room messages reach only this pod, with a
-  warning at most once a minute.
-- Delivery is at most once, like the sockets; `wsServer.send(connectionId, ...)` stays on the pod
+  warning at most once a minute (websocket-t58).
+- Delivery is at most once, like the sockets (websocket-t188); `wsServer.send(connectionId, ...)` stays on the pod
   of the connection, so reach a user through a room their connections join.
 
 **Breaking (2026-11-16):** a relay without `WS_RELAY_KEY` no longer starts with a warning; it is

@@ -118,6 +118,34 @@ describe('pub/sub relay', () => {
     await relay.stop();
   });
 
+  test('[websocket-t188] a signed message is taken once per process: a repeat is dropped, and two relays of a channel deliver it once', async () => {
+    const KEY = 'w'.repeat(40);
+    config.load({ sources: [testTool.source({ WS_RELAY_KEY: KEY }, 'env')] });
+    const pubsub = await open();
+    const got: WsRelayMessage[] = [];
+    const relay = pubsubRelay({ channel: 'shop.ws-message-sent' });
+    await relay.start((m) => got.push(m));
+    // The same signed message twice, as a redelivery or a replay would bring it.
+    const signed = await hubSigning.sign(
+      'shop.ws-message-sent',
+      { type: 'all', data: { n: 1 } },
+      { current: KEY },
+    );
+    await pubsub.publish('shop.ws-message-sent', { data: signed });
+    await pubsub.publish('shop.ws-message-sent', { data: signed });
+    await pubsub.drain();
+    testMatch.same(got, [{ type: 'all', data: { n: 1 } }]);
+    // A second relay of the channel in the process: one of the two takes each message.
+    const second: WsRelayMessage[] = [];
+    const other = pubsubRelay({ channel: 'shop.ws-message-sent' });
+    await other.start((m) => second.push(m));
+    await relay.publish({ type: 'all', data: { n: 2 } });
+    await pubsub.drain();
+    assert.equal(got.length - 1 + second.length, 1);
+    await relay.stop();
+    await other.stop();
+  });
+
   test('[websocket-t83] on a pub/sub that is not open the start fails with PubsubUnavailableError, not a developer error, so the server tries it again; once open it starts', async () => {
     const pubsub = PubsubMemory.create().configure({}).attach();
     const relay = pubsubRelay(UNSIGNED);

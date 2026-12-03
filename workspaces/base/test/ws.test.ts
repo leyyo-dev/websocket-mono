@@ -1,7 +1,15 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { config, HIDDEN_ERROR_NAME, Output, provider } from '@leyyo/core';
+import {
+  CALL_REQUEST,
+  config,
+  HIDDEN_ERROR_NAME,
+  NoInput,
+  Output,
+  provider,
+  type HandlerContext,
+} from '@leyyo/core';
 import { MemoryHttpProvider } from '@leyyo/server';
 import {
   OnAuthenticate,
@@ -10,6 +18,7 @@ import {
   WsController,
   wsServer,
   WsServerHost,
+  WS_CONNECTION,
   handshakeOf,
   type WsAnswer,
   type WsRelay,
@@ -432,6 +441,60 @@ describe('authentication settings', () => {
     });
     testMatch.like(answer, {
       error: { name: 'leyyo.websocket.MessageNotFoundError', params: { type: 'auth' } },
+    });
+    session.closed(1000, '');
+  });
+});
+
+@WsController()
+class CredentialSocket {
+  @OnAuthenticate()
+  authenticated(): void {
+    return undefined;
+  }
+
+  @OnMessage('credentials.read')
+  @NoInput()
+  @Output('Record<string, unknown>')
+  read(_input: undefined, ctx: HandlerContext): Record<string, unknown> {
+    return {
+      authorization: ctx.get(CALL_REQUEST).headers['authorization'] ?? null,
+      isAuthenticated: ctx.get(WS_CONNECTION).isAuthenticated,
+    };
+  }
+}
+
+describe('credentials', () => {
+  afterEach(async () => {
+    await wsServer.close();
+    wsServer.$testReset();
+    provider.$testClear('ws');
+    provider.$testClear('http-server');
+  });
+
+  test('[websocket-t184] credentials in the URL never authenticate a connection; only the auth message does', async () => {
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().attach();
+    wsServer.mount({ controllers: [CredentialSocket] });
+    const session = wsServer.open(
+      { send: () => undefined, close: () => undefined },
+      {
+        path: '/ws',
+        query: { authorization: 'Bearer from-url', '--authorization': 'Bearer from-url' },
+        headers: {},
+      },
+    );
+    const ask = (type: string, data: unknown): Promise<WsAnswer> =>
+      new Promise<WsAnswer>((resolve) => {
+        session.receive({ type, data, answer: resolve });
+      });
+    // The query stays a query: no credential header, no authenticated connection.
+    testMatch.same(await ask('credentials.read', undefined), {
+      data: { authorization: null, isAuthenticated: false },
+    });
+    testMatch.same(await ask('auth', { authorization: 'Bearer from-message' }), { data: true });
+    testMatch.same(await ask('credentials.read', undefined), {
+      data: { authorization: 'Bearer from-message', isAuthenticated: true },
     });
     session.closed(1000, '');
   });
