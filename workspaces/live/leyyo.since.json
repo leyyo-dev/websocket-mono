@@ -1,0 +1,22 @@
+{
+  "leyyo.websocket.LiveHttpMethod": "2.0.0",
+  "leyyo.websocket.LiveMessageType": "2.0.0",
+  "leyyo.websocket.LiveRecordEvent": "2.0.0",
+  "leyyo.websocket.live.InvalidLiveMessageError": "2.0.0",
+  "leyyo.websocket.live.LiveBodyNotAllowedError": "2.0.0",
+  "leyyo.websocket.live.LiveConfig": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.bufferMs": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.bufferSize": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.callDeniedHeaders": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.callHeaders": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.callMaxHeaderBytes": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.callMaxHeaders": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.expiryGraceMs": "2.0.0",
+  "leyyo.websocket.live.LiveConfig.inheritedCookies": "2.0.0",
+  "leyyo.websocket.live.LiveHeaderNotAllowedError": "2.0.0",
+  "leyyo.websocket.live.LiveHeadersTooLargeError": "2.0.0",
+  "leyyo.websocket.live.LiveMediaTypeUnsupportedError": "2.0.0",
+  "leyyo.websocket.live.LiveStreamNotAcceptableError": "2.0.0",
+  "leyyo.websocket.live.LiveSubscriptionForbiddenError": "2.0.0",
+  "leyyo.websocket.live.LiveTopicNotFoundError": "2.0.0"
+}

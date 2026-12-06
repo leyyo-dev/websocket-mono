@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { callEndpointTool, hub, provider } from '@leyyo/core';
 import { type SentEvent, testMatch, testTool } from '@leyyo/core/testing';
@@ -109,4 +111,56 @@ describe('slow clients', () => {
     testMatch.same(emitted, ['first']);
     assert.equal(disconnects, 1);
   });
+});
+
+test('[websocket-t194] shutdown abort cuts the upgraded transport while native close is blocked', async () => {
+  provider.$testClear('ws');
+  const ws = SocketIoProvider.create('abort-close').ws({ closeTimeoutMs: 10_000 }).attach();
+  provider.$testClear('ws');
+  const http = createServer((_request, response) => {
+    response.end('open');
+  });
+  ws.start(
+    {
+      addUpgrade: (upgrade) => {
+        http.on('upgrade', (request, socket, head) => {
+          if (new URL(request.url ?? '/', 'http://localhost').pathname === upgrade.path) {
+            upgrade.handle(request, socket, head);
+          }
+        });
+      },
+    },
+    '/shutdown',
+    {
+      open: () => ({ receive: () => undefined, closed: () => undefined }),
+    },
+  );
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  const address = http.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = await connect(`ws://127.0.0.1:${String(address.port)}/shutdown`, {});
+  const release = Promise.withResolvers<undefined>();
+  const blocked = vi.spyOn(ws.native.of('/').adapter, 'close').mockReturnValueOnce(release.promise);
+  const abort = new AbortController();
+  const closing = ws.close(abort.signal);
+  try {
+    abort.abort();
+    await client.closed;
+    const response = await fetch(`http://127.0.0.1:${String(address.port)}`);
+    assert.equal(await response.text(), 'open');
+  } finally {
+    release.resolve(undefined);
+    try {
+      await closing;
+    } finally {
+      blocked.mockRestore();
+      client.close();
+      await new Promise<void>((resolve) => {
+        http.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
 });

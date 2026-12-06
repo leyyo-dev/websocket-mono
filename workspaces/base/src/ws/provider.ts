@@ -149,9 +149,8 @@ export interface WsOptions {
    */
   readonly closeTimeoutMs?: number;
   /**
-   * How long a shutdown waits for the handlers still running (messages, `@OnConnect`,
-   * `@OnDisconnect`) before it closes the provider; 10 000 by default. A handler still running
-   * after it is logged and left behind.
+   * The shared bound for WebSocket shutdown, including handlers and the provider; 10 000 by
+   * default. Work still running when the deadline expires is logged.
    */
   readonly drainTimeoutMs?: number;
 }
@@ -172,8 +171,9 @@ export interface WsRelay {
   /**
    * Starts taking the messages of every pod; `deliver` sends one to this pod's connections. It
    * checks the message first: one of another shape is dropped and logged, never sent.
+   * A relay should cancel its pending native work when the signal is aborted.
    */
-  start(deliver: (message: WsRelayMessage) => void): Promise<void>;
+  start(deliver: (message: WsRelayMessage) => void, signal?: AbortSignal): Promise<void>;
   /** Sends a message to every pod, this one included. */
   publish(message: WsRelayMessage): Promise<void>;
   /** Stops taking messages. */
@@ -221,8 +221,11 @@ export interface WsUpgradeRequest {
  * runtime may be another, its `HttpUpgrade` a variant of its own.
  */
 export interface WsUpgradeSource {
-  /** Hands the upgrades of `upgrade.path` to `upgrade.handle`. */
-  addUpgrade(upgrade: HttpUpgrade): void;
+  /**
+   * Hands upgrades to the handler. A removable source returns a disposer for this path (a
+   * function); a source that returns nothing (`void`) still fits, and its path is never removed.
+   */
+  addUpgrade(upgrade: HttpUpgrade): unknown;
 }
 
 /**
@@ -390,8 +393,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
    */
   abstract start(upgrades: WsUpgradeSource, fullPath: string, sessions: WsSessions): void;
 
-  /** Stops taking connections; the server has closed the open ones by then. */
-  abstract close(): Promise<void>;
+  /** Stops taking connections. Abort asks the provider to force-close remaining transports. */
+  abstract close(signal?: AbortSignal): Promise<void>;
 }
 
 provider.defineArea<WsProvider>({

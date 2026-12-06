@@ -1,3 +1,4 @@
+import type { Duplex } from 'node:stream';
 import { logger, type ProviderFactory } from '@leyyo/core';
 import {
   handshakeOf,
@@ -52,6 +53,8 @@ const NO_STATUS = 1005;
  */
 export class SocketIoProvider extends WsProvider<Server> {
   readonly native: Server;
+  private readonly _upgraded = new Set<Duplex>();
+  private _closing = false;
   readonly library = 'socket.io';
   private readonly _options: SocketIoOptions;
 
@@ -101,15 +104,43 @@ export class SocketIoProvider extends WsProvider<Server> {
       upgrades.addUpgrade({
         path,
         handle: (request, socket, head) => {
+          if (this._closing) {
+            socket.destroy();
+            return;
+          }
+          this._upgraded.add(socket);
+          socket.once('close', () => {
+            this._upgraded.delete(socket);
+          });
           engine.handleUpgrade(request, socket, head);
         },
       });
     }
   }
 
-  /** Stops the Socket.IO server. */
-  async close(): Promise<void> {
-    await this.native.close();
+  /** Stops Socket.IO and cuts its own upgraded sockets if graceful close runs out of time. */
+  async close(signal?: AbortSignal): Promise<void> {
+    this._closing = true;
+    const terminate = (): void => {
+      for (const socket of this._upgraded) {
+        socket.destroy();
+      }
+    };
+    const deadline = setTimeout(terminate, this.closeTimeoutMs);
+    deadline.unref();
+    signal?.addEventListener('abort', terminate, { once: true });
+    if (signal?.aborted === true) {
+      terminate();
+    }
+    try {
+      await this.native.close();
+    } catch (error) {
+      terminate();
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      signal?.removeEventListener('abort', terminate);
+    }
   }
 
   private _accept(socket: Socket, sessions: WsSessions): void {

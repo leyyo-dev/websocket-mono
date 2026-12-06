@@ -50,6 +50,7 @@ export class PubsubRelay implements WsRelay {
   private readonly _options: PubsubRelayOptions;
   private _connection: PubsubBase | undefined;
   private _subscription: Subscription | undefined;
+  private _startup: AbortController | undefined;
   /** When a dropped message was warned about last. */
   private _warnedAt = 0;
 
@@ -70,24 +71,74 @@ export class PubsubRelay implements WsRelay {
    * the name, `leyyo.websocket.pubsub.not-a-pubsub` for a token of something else, and the checks
    * of `subscribe`.
    */
-  async start(deliver: (message: WsRelayMessage) => void): Promise<void> {
+  async start(deliver: (message: WsRelayMessage) => void, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (this._keys().current === undefined) {
       this._checkUnsigned();
     }
     const connection = this._resolve();
-    this._subscription = await connection.subscribe<WsRelayMessage>({
-      channels: this.channel,
-      handler: async (message) => {
-        // The check is async (WebCrypto); the subscription hands the next message after it.
-        const opened = await hubSigning.open(this.channel, message.data, this._keys());
-        if (opened.ok) {
-          deliver(opened.data as WsRelayMessage);
-        } else {
-          this._dropped(opened.reason);
-        }
-      },
+    const previous = this._subscription;
+    this._subscription = undefined;
+    this._connection = undefined;
+    const controller = new AbortController();
+    this._startup?.abort();
+    this._startup = controller;
+    const startup =
+      signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
+    const cancelled = Promise.withResolvers<never>();
+    const onAbort = (): void => {
+      cancelled.reject(startup.reason);
+    };
+    startup.addEventListener('abort', onAbort, { once: true });
+    const admission = { signal: startup };
+    const opening = Promise.resolve().then(async () => {
+      await previous?.stop();
+      startup.throwIfAborted();
+      return connection.subscribe<WsRelayMessage>({
+        ...admission,
+        channels: this.channel,
+        handler: async (message) => {
+          const isCancelled = (): boolean => startup.aborted;
+          if (isCancelled()) {
+            return;
+          }
+          // The check is async (WebCrypto); the subscription hands the next message after it.
+          const opened = await hubSigning.open(this.channel, message.data, this._keys());
+          if (isCancelled()) {
+            return;
+          }
+          if (opened.ok) {
+            deliver(opened.data as WsRelayMessage);
+          } else {
+            this._dropped(opened.reason);
+          }
+        },
+      });
     });
-    this._connection = connection;
+    try {
+      const subscription = await Promise.race([opening, cancelled.promise]);
+      startup.throwIfAborted();
+      this._subscription = subscription;
+      this._connection = connection;
+    } catch (error) {
+      if (startup.aborted) {
+        // Older Pub/Sub builds may still return a subscription after cancellation.
+        void opening
+          .then(
+            (late) => late.stop(),
+            () => undefined,
+          )
+          .catch((cleanup: unknown) => {
+            log.warn('a cancelled relay subscription could not be stopped', cleanup);
+          });
+      }
+      if (this._startup === controller) {
+        this._startup = undefined;
+      }
+      throw error;
+    } finally {
+      startup.removeEventListener('abort', onAbort);
+    }
   }
 
   /**
@@ -114,6 +165,8 @@ export class PubsubRelay implements WsRelay {
 
   /** Unsubscribes. */
   async stop(): Promise<void> {
+    this._startup?.abort();
+    this._startup = undefined;
     const subscription = this._subscription;
     this._subscription = undefined;
     this._connection = undefined;

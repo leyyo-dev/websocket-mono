@@ -1,0 +1,13 @@
+{
+  "leyyo.websocket.InvalidCredentialsMessageError": "2.0.0",
+  "leyyo.websocket.InvalidMessageError": "2.0.0",
+  "leyyo.websocket.MessageNotFoundError": "2.0.0",
+  "leyyo.websocket.UnauthenticatedConnectionError": "2.0.0",
+  "leyyo.websocket.WsConfig": "2.0.0",
+  "leyyo.websocket.WsConfig.authCloseCode": "2.0.0",
+  "leyyo.websocket.WsConfig.authTimeoutMs": "2.0.0",
+  "leyyo.websocket.WsConfig.isAuthRequired": "2.0.0",
+  "leyyo.websocket.WsConfig.shouldCloseUnsecuredHandlers": "2.0.0",
+  "leyyo.websocket.WsRelayUnavailableError": "2.0.0",
+  "leyyo.websocket.WsServerUnavailableError": "2.0.0"
+}

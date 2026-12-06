@@ -5,12 +5,15 @@ import {
   CALL_REQUEST,
   config,
   HIDDEN_ERROR_NAME,
+  Injectable,
+  logger,
+  OnVerify,
   NoInput,
   Output,
   provider,
   type HandlerContext,
 } from '@leyyo/core';
-import { MemoryHttpProvider } from '@leyyo/server';
+import { MemoryHttpProvider, type HttpUpgrade } from '@leyyo/server';
 import {
   OnAuthenticate,
   OnDisconnect,
@@ -122,6 +125,82 @@ describe('controllers of the application', () => {
     wsServer.$testReset();
     provider.$testClear('ws');
     provider.$testClear('http-server');
+  });
+
+  test('[websocket-t196] partial upgrade registration closes its provider and keeps the competing route', async () => {
+    const http = MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().attach();
+    const competing = { path: ws.path + '/', handle: vi.fn() };
+    const registered = new Map<string, HttpUpgrade>([[competing.path, competing]]);
+    vi.spyOn(http, 'addUpgrade').mockImplementation((upgrade) => {
+      if (registered.has(upgrade.path)) {
+        throw new Error('injected duplicate upgrade');
+      }
+      registered.set(upgrade.path, upgrade);
+      return () => {
+        registered.delete(upgrade.path);
+      };
+    });
+    vi.spyOn(ws, 'start').mockImplementation((source, path) => {
+      source.addUpgrade({ path, handle: () => undefined });
+      source.addUpgrade({ path: path + '/', handle: () => undefined });
+    });
+    const close = vi.spyOn(ws, 'close');
+    const lifecycle = testTool.lifecycle([WsServerHost, OrderSocket]);
+    await assert.rejects(lifecycle.start());
+    assert.deepEqual([...registered], [[competing.path, competing]]);
+    assert.equal(close.mock.calls.length, 1);
+  });
+
+  test('[websocket-t190] failed startup stops the relay and closes the mounted provider', async () => {
+    const active = vi.fn(() => Promise.resolve());
+    const stop = vi.fn(() => Promise.resolve());
+    const relay: WsRelay = { start: active, publish: () => Promise.resolve(), stop };
+    MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().ws({ relay }).attach();
+    const close = vi.spyOn(ws, 'close');
+
+    @Injectable()
+    class Refused {
+      @OnVerify()
+      check(): void {
+        assert.equal(active.mock.calls.length, 1);
+        throw new Error('injected verification failure');
+      }
+    }
+
+    await assert.rejects(testTool.lifecycle([WsServerHost, OrderSocket, Refused]).start());
+    assert.equal(active.mock.calls.length, 1);
+    assert.equal(stop.mock.calls.length, 1);
+    assert.equal(close.mock.calls.length, 1);
+  });
+
+  test('[websocket-t191] a relay that finishes starting after close is stopped', async () => {
+    const release = Promise.withResolvers<undefined>();
+    let signal: AbortSignal | undefined;
+    const start: WsRelay['start'] = (_deliver, given) => {
+      signal = given;
+      return release.promise;
+    };
+    const stop = vi.fn(() => Promise.resolve());
+    const relay: WsRelay = { start, publish: () => Promise.resolve(), stop };
+    MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().ws({ relay }).attach();
+    const close = vi.spyOn(ws, 'close');
+    wsServer.mount({ controllers: [OrderSocket] });
+    const connecting = wsServer.connectRelay();
+    try {
+      await vi.waitFor(() => {
+        assert.ok(signal);
+      });
+      await wsServer.close();
+      assert.equal(signal?.aborted, true);
+      assert.equal(close.mock.calls.length, 1);
+    } finally {
+      release.resolve(undefined);
+      await connecting;
+    }
+    assert.equal(stop.mock.calls.length, 1);
   });
 
   test('[websocket-t181] the lifecycle mounts only the controllers of its application, from its container', async () => {
@@ -349,6 +428,34 @@ describe('close waits for the running handlers', () => {
     testMatch.same(socket.closes, [1001]);
     testMatch.same(steps, ['disconnect done', 'closed from handler']);
     assert.equal(closed.mock.calls.length, 1);
+  });
+
+  test('[websocket-t193] a provider that never closes is aborted at the drain deadline', async () => {
+    MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().ws({ drainTimeoutMs: 40 }).attach();
+    const closing = Promise.withResolvers<undefined>();
+    let signal: AbortSignal | undefined;
+    vi.spyOn(ws, 'close').mockImplementation((given?: AbortSignal) => {
+      signal = given;
+      return closing.promise;
+    });
+    wsServer.mount({ controllers: [SlowSocket] });
+    const socket = connect();
+    vi.useFakeTimers();
+    const logs = logger.$testCapture();
+    const stopped = wsServer.close();
+    try {
+      await vi.advanceTimersByTimeAsync(40);
+      assert.equal(signal?.aborted, true);
+      await stopped;
+      assert.ok(logs.some((entry) => entry.message === 'websocket provider did not close in time'));
+      testMatch.same(socket.closes, [1001]);
+    } finally {
+      closing.resolve(undefined);
+      await stopped;
+      vi.useRealTimers();
+      logger.$testReset();
+    }
   });
 
   test('[websocket-t74] a relay that never stops holds the close only for drainTimeoutMs', async () => {

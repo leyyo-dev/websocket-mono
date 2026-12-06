@@ -1,0 +1,9 @@
+# Changelog
+
+## 2.0.40 (2026-12-07)
+
+Bound WebSocket provider close; cancel pending relay starts at stop
+
+- close aborts the upgraded transports left after its budget; a relay start pending at stop is canceled through its signal
+- readers take work only after the start succeeded (activationOutcome)
+- WsUpgradeSource.addUpgrade may return a disposer; core floor ^2.0.168, server floor ^2.0.78

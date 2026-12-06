@@ -1,0 +1,6 @@
+{
+  "leyyo.websocket.pubsub.WsRelayConfig": "2.0.0",
+  "leyyo.websocket.pubsub.WsRelayConfig.isUnsignedAllowed": "2.0.0",
+  "leyyo.websocket.pubsub.WsRelayConfig.key": "2.0.0",
+  "leyyo.websocket.pubsub.WsRelayConfig.previousKey": "2.0.0"
+}

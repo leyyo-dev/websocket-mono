@@ -152,22 +152,32 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
    * Stops the heartbeat and the ws server; it waits for the close handshakes of the connections
    * at most `closeTimeoutMs`, then cuts the ones still open.
    */
-  async close(): Promise<void> {
+  async close(signal?: AbortSignal): Promise<void> {
     this._heartbeat?.();
     this._heartbeat = undefined;
-    const deadline = setTimeout(() => {
+    const terminate = (): void => {
       for (const client of this.native.clients) {
         client.terminate();
       }
-    }, this.closeTimeoutMs);
+    };
+    const deadline = setTimeout(terminate, this.closeTimeoutMs);
+    deadline.unref();
+    signal?.addEventListener('abort', terminate, { once: true });
+    if (signal?.aborted === true) {
+      terminate();
+    }
     try {
       await new Promise<void>((resolve) => {
         this.native.close(() => {
           resolve();
         });
       });
+    } catch (error) {
+      terminate();
+      throw error;
     } finally {
       clearTimeout(deadline);
+      signal?.removeEventListener('abort', terminate);
     }
   }
 

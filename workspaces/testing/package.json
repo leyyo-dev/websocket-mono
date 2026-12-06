@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-testing",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "The shared tests of the websocket packages of the Leyyo platform, on Vitest (wsAuthSuite, wsSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -33,7 +33,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -55,14 +56,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.140",
-    "@leyyo/server": "^2.0.16",
+    "@leyyo/core": "^2.0.168",
+    "@leyyo/server": "^2.0.78",
     "@leyyo/websocket": "^2.0.32",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.140",
-    "@leyyo/server": "^2.0.16",
+    "@leyyo/core": "^2.0.168",
+    "@leyyo/server": "^2.0.78",
     "@leyyo/test": "^2.0.0",
     "@leyyo/websocket": "*"
   }

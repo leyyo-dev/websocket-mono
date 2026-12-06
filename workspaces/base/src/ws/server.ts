@@ -27,6 +27,7 @@ import {
   Injectable,
   type HandlerResult,
   healthChecks,
+  type HookCall,
   HIDDEN_ERROR_NAME,
   type InvokeResult,
   lazyFqnOf,
@@ -37,6 +38,7 @@ import {
   nameOf,
   OnDrain,
   OnReady,
+  OnShutdown,
   pipeline,
   type PipelineSettings,
   propagation,
@@ -68,6 +70,7 @@ import {
   type WsHandshake,
   type WsInbound,
   type WsRelay,
+  type WsUpgradeSource,
   type WsRelayMessage,
   type WsSession,
   type WsSessions,
@@ -438,7 +441,7 @@ export interface WsServer extends WsSessions {
    * @throws {DeveloperError} When the relay is set up wrong (its `start` throws one); it is not
    * tried again.
    */
-  connectRelay(): Promise<void>;
+  connectRelay(signal?: AbortSignal): Promise<void>;
 
   /**
    * Throws when this pod cannot serve WebSocket clients fully; the health check of
@@ -467,12 +470,12 @@ export interface WsServer extends WsSessions {
    * Stops the relay, stops taking messages, waits for the message handlers still running, closes
    * the open connections (1001, going away), waits for their `@OnDisconnect` handlers and stops
    * the provider. The waits share one bound, `drainTimeoutMs` of the provider (10 s by default);
-   * a handler or a relay still running after it is logged and left behind. A relay or a connection that
+   * work still running after it is logged and left behind. A relay or a connection that
    * fails to close is logged, and the rest still closes. A close called from a handler (a message,
    * connect or disconnect handler) waits for every other one, never for the handler itself, which
    * waits for the close.
    */
-  close(): Promise<void>;
+  close(timeoutMs?: number): Promise<void>;
 
   /** Forgets the handlers and the connections. Only for tests. */
   $testReset(): void;
@@ -480,6 +483,7 @@ export interface WsServer extends WsSessions {
 
 class WsServerImpl implements WsServer {
   private _provider: WsProvider | undefined;
+  private _removeUpgrades: (() => void) | undefined;
   /** The full path the provider was started on, context path included. */
   private _path = '';
   private _messages = new Map<string, Mounted>();
@@ -496,6 +500,11 @@ class WsServerImpl implements WsServer {
   private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
   private _relay: WsRelay | undefined;
+  /** Fences pending relay starts and callbacks from before close. */
+  private _relayEpoch = 0;
+  private _relayStarting:
+    | { readonly epoch: number; readonly done: Promise<void>; readonly controller: AbortController }
+    | undefined;
   /** The next try to start the relay, while one waits. */
   private _relayRetry: StopWork | undefined;
   /** Tries to start the relay that failed in a row: the wait before the next one grows with them. */
@@ -736,8 +745,43 @@ class WsServerImpl implements WsServer {
     this._mountPlugs(ws);
     this._path = `${http.contextPath}${ws.path}`;
     this._report(ws.library);
-    ws.start(http, this._path, this);
     this._provider = ws;
+    const registrations: (() => void)[] = [];
+    let accepting = false;
+    this._removeUpgrades = () => {
+      accepting = false;
+      for (const remove of registrations.splice(0).reverse()) {
+        try {
+          remove();
+        } catch (error) {
+          log.error('websocket upgrade registration failed to close', error, { provider: ws.name });
+        }
+      }
+    };
+    const source: WsUpgradeSource = {
+      addUpgrade: (upgrade) => {
+        const remove: unknown = http.addUpgrade({
+          ...upgrade,
+          handle: (request, socket, head) => {
+            if (accepting && !this._isClosing) {
+              upgrade.handle(request, socket, head);
+            } else {
+              socket.destroy();
+            }
+          },
+        });
+        if (typeof remove === 'function') {
+          registrations.push(remove as () => void);
+        }
+      },
+    };
+    try {
+      ws.start(source, this._path, this);
+      accepting = true;
+    } catch (error) {
+      this._detachUpgrades();
+      throw error;
+    }
     log.info('websocket server mounted', {
       provider: ws.label,
       path: this._path,
@@ -843,19 +887,65 @@ class WsServerImpl implements WsServer {
     };
   }
 
-  async connectRelay(): Promise<void> {
-    const relay = this._provider?.relay;
-    if (relay === undefined || this._relay !== undefined || this._relayRetry !== undefined) {
+  async connectRelay(signal?: AbortSignal): Promise<void> {
+    const ws = this._provider;
+    const relay = ws?.relay;
+    if (
+      ws === undefined ||
+      relay === undefined ||
+      this._isClosing ||
+      signal?.aborted === true ||
+      this._relay !== undefined ||
+      this._relayRetry !== undefined
+    ) {
       return;
     }
-    try {
-      await this._startRelay(relay);
-    } catch (e) {
-      if (e instanceof DeveloperError) {
-        throw e;
+    const epoch = this._relayEpoch;
+    const pending = this._relayStarting;
+    if (pending !== undefined) {
+      await pending.done;
+      if (pending.epoch !== epoch && this._relayEpoch === epoch) {
+        await this.connectRelay(signal);
       }
-      this._retryRelay(relay, e);
+      return;
     }
+    const controller = new AbortController();
+    const startup =
+      signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
+    const current = (): boolean =>
+      this._relayEpoch === epoch && !startup.aborted && !this._isClosing && this._provider === ws;
+    const done = Promise.resolve()
+      .then(async () => {
+        if (!current()) {
+          return;
+        }
+        try {
+          await this._startRelay(relay, current, startup);
+        } catch (e) {
+          if (!current()) {
+            await this._stopRelay(relay, Date.now() + ws.drainTimeoutMs);
+          } else if (e instanceof DeveloperError) {
+            throw e;
+          } else {
+            this._retryRelay(relay, e);
+          }
+          return;
+        }
+        if (!current()) {
+          await this._stopRelay(relay, Date.now() + ws.drainTimeoutMs);
+          return;
+        }
+        if (this._relayFailures > 0) {
+          log.info('the websocket relay started');
+        }
+        this._relay = relay;
+        this._relayFailures = 0;
+      })
+      .finally(() => {
+        this._relayStarting = undefined;
+      });
+    this._relayStarting = { epoch, done, controller };
+    await done;
   }
 
   assertReady(server: string): void {
@@ -885,10 +975,14 @@ class WsServerImpl implements WsServer {
     await this._send({ room, type, data });
   }
 
-  async close(): Promise<void> {
+  async close(timeoutMs?: number): Promise<void> {
+    this._relayEpoch++;
+    this._relayStarting?.controller.abort();
     this._isClosing = true;
+    this._detachUpgrades();
     try {
-      const deadline = Date.now() + (this._provider?.drainTimeoutMs ?? 10_000);
+      const ws = this._provider;
+      const deadline = Date.now() + Math.min(ws?.drainTimeoutMs ?? 10_000, timeoutMs ?? Infinity);
       const relay = this._relay;
       this._relay = undefined;
       this._relayRetry?.();
@@ -897,7 +991,7 @@ class WsServerImpl implements WsServer {
       if (relay !== undefined) {
         await this._stopRelay(relay, deadline);
       }
-      await this._closePlugs();
+      await this._closePlugs(deadline);
       await this._drain(deadline);
       for (const connection of [...this._connections.values()]) {
         try {
@@ -908,7 +1002,11 @@ class WsServerImpl implements WsServer {
       }
       // The disconnect handlers of the connections closed above.
       await this._drain(deadline);
-      await this._provider?.close();
+      if (ws !== undefined) {
+        await this._closeWithin('provider', (signal) => ws.close(signal), deadline, {
+          provider: ws.name,
+        });
+      }
       // The disconnect handlers of the connections the provider cut.
       await this._drain(deadline);
     } finally {
@@ -917,34 +1015,46 @@ class WsServerImpl implements WsServer {
     }
   }
 
-  /**
-   * Stops the relay within the close's bound: a relay whose stop fails is logged, one that does
-   * not stop by `deadline` is logged and left behind, so it never holds the close of the
-   * connections and the provider.
-   */
-  private async _stopRelay(relay: WsRelay, deadline: number): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<'late'>((resolve) => {
+  private _detachUpgrades(): void {
+    this._removeUpgrades?.();
+    this._removeUpgrades = undefined;
+  }
+
+  private _stopRelay(relay: WsRelay, deadline: number): Promise<void> {
+    return this._closeWithin('relay', () => relay.stop(), deadline);
+  }
+
+  /** Starts cleanup even when earlier phases used the whole budget. */
+  private async _closeWithin(
+    part: 'relay' | 'provider' | 'plug',
+    work: (signal: AbortSignal) => Promise<void>,
+    deadline: number,
+    fields: Record<string, unknown> = {},
+  ): Promise<void> {
+    const controller = new AbortController();
+    const stopping = Promise.resolve()
+      .then(() => work(controller.signal))
+      .then(
+        () => true,
+        (error: unknown) => {
+          log.error(`websocket ${part} failed to close`, error, fields);
+          return true;
+        },
+      );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<false>((resolve) => {
       timer = setTimeout(
         () => {
-          resolve('late');
+          controller.abort();
+          resolve(false);
         },
         Math.max(deadline - Date.now(), 0),
       );
       timer.unref();
     });
-    const stopping = Promise.resolve()
-      .then(() => relay.stop())
-      .then(
-        () => 'stopped' as const,
-        (e: unknown) => {
-          log.error('websocket relay failed to stop', e);
-          return 'stopped' as const;
-        },
-      );
     try {
-      if ((await Promise.race([stopping, late])) === 'late') {
-        log.warn('websocket relay did not stop in time; the close goes on without it');
+      if (!(await Promise.race([stopping, expired]))) {
+        log.warn(`websocket ${part} did not close in time`, fields);
       }
     } finally {
       clearTimeout(timer);
@@ -952,6 +1062,9 @@ class WsServerImpl implements WsServer {
   }
 
   $testReset(): void {
+    this._detachUpgrades();
+    this._relayEpoch++;
+    this._relayStarting?.controller.abort();
     this._provider = undefined;
     this._path = '';
     this._messages = new Map();
@@ -1044,15 +1157,11 @@ class WsServerImpl implements WsServer {
   }
 
   /** Closes the plugs; one that fails is logged, the rest still close. */
-  private async _closePlugs(): Promise<void> {
+  private async _closePlugs(deadline: number): Promise<void> {
     const plugs = this._plugs;
     this._plugs = [];
     for (const plug of plugs) {
-      try {
-        await plug.close();
-      } catch (e) {
-        log.error('websocket plug failed to close', e, { plug: plug.name });
-      }
+      await this._closeWithin('plug', () => plug.close(), deadline, { plug: plug.name });
     }
   }
 
@@ -1141,16 +1250,21 @@ class WsServerImpl implements WsServer {
   }
 
   /** Starts a relay; what arrives on its channel goes to this pod's connections. */
-  private async _startRelay(relay: WsRelay): Promise<void> {
+  private async _startRelay(
+    relay: WsRelay,
+    current: () => boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
     await relay.start((message: unknown) => {
+      if (!current() || this._relay !== relay) {
+        return;
+      }
       // What arrives on the channel goes to browsers: only a message of the server's own shape.
       const checked = this._checkRelayed(message);
       if (checked !== undefined) {
         this._deliver(checked);
       }
-    });
-    this._relay = relay;
-    this._relayFailures = 0;
+    }, signal);
   }
 
   /**
@@ -1173,18 +1287,9 @@ class WsServerImpl implements WsServer {
       if (this._isClosing || this._relay !== undefined || this._provider?.relay !== relay) {
         return;
       }
-      this._startRelay(relay).then(
-        () => {
-          log.info('the websocket relay started');
-        },
-        (again: unknown) => {
-          if (again instanceof DeveloperError) {
-            log.error('the websocket relay cannot start; it is not tried again', again);
-            return;
-          }
-          this._retryRelay(relay, again);
-        },
-      );
+      void this.connectRelay().catch((error: unknown) => {
+        log.error('the websocket relay cannot start; it is not tried again', error);
+      });
     });
   }
 
@@ -1847,6 +1952,7 @@ testResets.register('leyyo.websocket.server', async () => {
  */
 @Injectable()
 export class WsServerHost {
+  private _started = false;
   /**
    * Mounts the handlers of the application this host runs in (the controllers of its container,
    * not every controller of the process), starts the WebSocket server and its relay, and
@@ -1854,18 +1960,28 @@ export class WsServerHost {
    * process.
    */
   @OnReady()
-  async start(): Promise<void> {
+  async start(call?: HookCall): Promise<void> {
+    this._started = true;
     const ws = wsServer.mount({ container: containerOf(this) });
     if (ws !== undefined) {
       this._registerCheck(ws.name);
     }
-    await wsServer.connectRelay();
+    await wsServer.connectRelay(call?.signal);
   }
 
   /** Closes the connections and the WebSocket server. */
   @OnDrain()
-  async stop(): Promise<void> {
-    await wsServer.close();
+  async stop(call?: HookCall): Promise<void> {
+    if (this._started) {
+      this._started = false;
+      await wsServer.close(call === undefined ? undefined : Math.max(0, call.timeoutMs - 1));
+    }
+  }
+
+  /** Startup rollback skips drain and still needs to release mounted resources. */
+  @OnShutdown()
+  async rollback(call?: HookCall): Promise<void> {
+    await this.stop(call);
   }
 
   /** The check of the server: up while it takes connections and its relay (if any) runs. */

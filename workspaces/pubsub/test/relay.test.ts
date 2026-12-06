@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -11,7 +11,7 @@ import {
   systemInfo,
   token,
 } from '@leyyo/core';
-import { pubsubs, type PubsubBase, PubsubUnavailableError } from '@leyyo/pubsub';
+import { pubsubs, type PubsubBase, type Subscription, PubsubUnavailableError } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 import type { WsRelayMessage } from '@leyyo/websocket';
 import { pubsubRelay } from '@leyyo/websocket-pubsub';
@@ -35,6 +35,31 @@ async function open(name?: string): Promise<PubsubMemory> {
 }
 
 describe('pub/sub relay', () => {
+  test('[websocket-t192] stopping a pending relay releases a subscription even if it completes late', async () => {
+    const pubsub = await open();
+    const pending = Promise.withResolvers<Subscription>();
+    const subscribe = vi.spyOn(pubsub, 'subscribe').mockReturnValueOnce(pending.promise);
+    const relay = pubsubRelay(UNSIGNED);
+    const cleanup = vi.fn(() => Promise.resolve());
+    const starting = relay.start(() => undefined);
+    const rejected = assert.rejects(starting, { name: 'AbortError' });
+    try {
+      await vi.waitFor(() => {
+        assert.equal(subscribe.mock.calls.length, 1);
+      });
+      await relay.stop();
+      await rejected;
+      pending.resolve({ channels: ['orders.ws-message-sent'], stop: cleanup });
+      await vi.waitFor(() => {
+        assert.equal(cleanup.mock.calls.length, 1);
+      });
+      await assert.rejects(relay.publish({ type: 'all', data: 1 }), DeveloperError);
+    } finally {
+      subscribe.mockRestore();
+      await pubsub.close();
+    }
+  });
+
   test('[websocket-t78] every pod gets what any pod publishes, itself included', async () => {
     const pubsub = await open();
     const podA: WsRelayMessage[] = [];
