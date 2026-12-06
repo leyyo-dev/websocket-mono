@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-07)
+
+Raise the websocket floor of the ws and socket.io drivers to WsUpgradeSource
+
 ## 2.0.26 (2026-12-07)
 
 Bound WebSocket provider close; cancel pending relay starts at stop

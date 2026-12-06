@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-socketio",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "The Socket.IO server of the Leyyo platform: Socket.IO serves the message handlers of @leyyo/websocket",
   "keywords": [
     "leyyo",
@@ -59,7 +59,7 @@
   "peerDependencies": {
     "@leyyo/core": "^2.0.168",
     "@leyyo/server": "^2.0.78",
-    "@leyyo/websocket": "^2.0.0"
+    "@leyyo/websocket": "^2.0.40"
   },
   "dependencies": {
     "engine.io": "~6.6.11",
