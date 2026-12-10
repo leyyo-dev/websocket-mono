@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.41 (2026-12-10)
+
+websocket: plug details documented as x-leyyo
+
 ## 2.0.40 (2026-12-07)
 
 Bound WebSocket provider close; cancel pending relay starts at stop

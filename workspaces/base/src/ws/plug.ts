@@ -69,7 +69,7 @@ export interface WsPlugMessageSpec {
   readonly isTopic?: boolean;
   /**
    * More facts for the documents, plain JSON by name (`permission`, `isolation` of a topic); the
-   * AsyncAPI document writes each as `x-leyyo-<name>`.
+   * AsyncAPI document writes each as a property of `x-leyyo` by its name.
    */
   readonly details?: Readonly<Record<string, unknown>>;
 }
