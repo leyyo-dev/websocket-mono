@@ -17,7 +17,7 @@ import { WebSocket, WsLibProvider } from '@leyyo/websocket-ws';
 
 /** A propagated field, as a service declares one. */
 const callTenant = defineAslRules<{ tenantId: string }>('test.websocket.Tenant', {
-  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
 });
 
 /** A promise the test opens by hand. */

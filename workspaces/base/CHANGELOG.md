@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-11)
+
+websocket: bounded propagated fields in tests
+
 ## 2.0.41 (2026-12-10)
 
 websocket: plug details documented as x-leyyo

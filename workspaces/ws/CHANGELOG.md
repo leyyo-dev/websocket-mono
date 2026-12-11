@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-11)
+
+websocket: bounded propagated fields in tests
+
 ## 2.0.27 (2026-12-07)
 
 Raise the websocket floor of the ws and socket.io drivers to WsUpgradeSource

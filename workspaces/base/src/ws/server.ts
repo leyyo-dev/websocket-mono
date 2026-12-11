@@ -758,9 +758,10 @@ class WsServerImpl implements WsServer {
         }
       }
     };
+    const target: WsUpgradeSource = http;
     const source: WsUpgradeSource = {
       addUpgrade: (upgrade) => {
-        const remove: unknown = http.addUpgrade({
+        const remove = target.addUpgrade({
           ...upgrade,
           handle: (request, socket, head) => {
             if (accepting && !this._isClosing) {

@@ -256,7 +256,7 @@ describe('relay', () => {
 
 /** A propagated context field, as a service declares one. */
 const wsTenant = defineAslRules<{ tenantId: string }>('test.ws.Tenant', {
-  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
 });
 
 describe('propagation', () => {
