@@ -38,6 +38,7 @@ import {
   nameOf,
   OnDrain,
   OnReady,
+  OnServe,
   OnShutdown,
   pipeline,
   type PipelineSettings,
@@ -1930,6 +1931,7 @@ function localOf(
 /**
  * When credentials expire, in epoch milliseconds: the `exp` claim (seconds, as JWTs carry it);
  * `undefined` without one.
+ * @see RFC 7519 4.1.4
  */
 function expiryOf(claims: Readonly<Record<string, unknown>> | undefined): number | undefined {
   const exp = claims?.['exp'];
@@ -1956,17 +1958,25 @@ export class WsServerHost {
   private _started = false;
   /**
    * Mounts the handlers of the application this host runs in (the controllers of its container,
-   * not every controller of the process), starts the WebSocket server and its relay, and
-   * registers a non-critical health check, `websocket-<name>` (the provider's name), once per
-   * process.
+   * not every controller of the process), so the checks of the start see them, and registers a
+   * non-critical health check, `websocket-<name>` (the provider's name), once per process. The
+   * upgrades come once the HTTP server listens, in its `@OnServe`.
    */
   @OnReady()
-  async start(call?: HookCall): Promise<void> {
+  start(): void {
     this._started = true;
     const ws = wsServer.mount({ container: containerOf(this) });
     if (ws !== undefined) {
       this._registerCheck(ws.name);
     }
+  }
+
+  /**
+   * Starts the relay, which takes the messages other processes send to connections, once the
+   * checks of the start passed (common-1774): a start that fails them never takes one.
+   */
+  @OnServe()
+  async serve(call?: HookCall): Promise<void> {
     await wsServer.connectRelay(call?.signal);
   }
 

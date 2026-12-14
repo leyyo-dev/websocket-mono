@@ -336,7 +336,8 @@ describe('health check', () => {
       MemoryHttpProvider.create().attach();
       FakeWsProvider.create('live').ws({ relay }).attach();
       const host = new WsServerHost();
-      await host.start();
+      host.start();
+      await host.serve();
       const check = infra.checks.get('websocket-live');
       assert.equal(check?.critical, false);
       const signal = new AbortController().signal;

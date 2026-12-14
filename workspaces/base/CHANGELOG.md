@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-14)
+
+Start the relay in @OnServe, after the checks of the start (common-1774); name the standards with @see tags (common-155)
+
 ## 2.0.42 (2026-12-11)
 
 websocket: bounded propagated fields in tests

@@ -7,6 +7,7 @@ import {
   HIDDEN_ERROR_NAME,
   Injectable,
   logger,
+  OnServe,
   OnVerify,
   NoInput,
   Output,
@@ -160,9 +161,10 @@ describe('controllers of the application', () => {
     const ws = FakeWsProvider.create().ws({ relay }).attach();
     const close = vi.spyOn(ws, 'close');
 
+    // A serve hook after the host's fails: the relay started and is stopped.
     @Injectable()
     class Refused {
-      @OnVerify()
+      @OnServe({ after: [WsServerHost] })
       check(): void {
         assert.equal(active.mock.calls.length, 1);
         throw new Error('injected verification failure');
@@ -172,6 +174,30 @@ describe('controllers of the application', () => {
     await assert.rejects(testTool.lifecycle([WsServerHost, OrderSocket, Refused]).start());
     assert.equal(active.mock.calls.length, 1);
     assert.equal(stop.mock.calls.length, 1);
+    assert.equal(close.mock.calls.length, 1);
+  });
+
+  test('[websocket-t197] a start that fails its checks never starts the relay: it starts in @OnServe', async () => {
+    const active = vi.fn(() => Promise.resolve());
+    const relay: WsRelay = {
+      start: active,
+      publish: () => Promise.resolve(),
+      stop: () => Promise.resolve(),
+    };
+    MemoryHttpProvider.create().attach();
+    const ws = FakeWsProvider.create().ws({ relay }).attach();
+    const close = vi.spyOn(ws, 'close');
+
+    @Injectable()
+    class Refused {
+      @OnVerify()
+      check(): void {
+        throw new Error('injected verification failure');
+      }
+    }
+
+    await assert.rejects(testTool.lifecycle([WsServerHost, OrderSocket, Refused]).start());
+    assert.equal(active.mock.calls.length, 0);
     assert.equal(close.mock.calls.length, 1);
   });
 
