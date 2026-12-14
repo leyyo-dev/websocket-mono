@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.29 (2026-12-14)
+
+Prove end to end what only unit tests covered (common-1392)
+
 ## 2.0.28 (2026-12-11)
 
 websocket: bounded propagated fields in tests
