@@ -34,6 +34,9 @@ import {
   lazyHost,
   type LazyEntryLike,
   type LazyHost,
+  type LazyHostData,
+  type LazyRecord,
+  lazyRecords,
   logger,
   nameOf,
   OnDrain,
@@ -271,15 +274,23 @@ export interface WsLazyOptions {
   readonly types: readonly string[];
 }
 
-/** A controller declared with `wsServer.lazy`, its class loaded on the first message of its types. */
+/**
+ * A lazy controller, its class loaded on the first message of its types: declared with
+ * `wsServer.lazy`, or a class of `@Lazy()` known by the record `leyyo gen` wrote of it.
+ */
 interface LazyController {
   readonly options: WsLazyOptions;
   readonly host: LazyHost<ReadonlyMap<string, Handled>>;
+  /** Declared by a record (`@Lazy()`): its class keeps the declaration, compared at its load. */
+  readonly isRecorded: boolean;
   /** The compile options of `mount`, which the load of the class uses. */
   compile: CompileOptions;
   /** Whether the connections are secured as a whole (`unsecuredHandlers`), known at `mount`. */
   isConnectionSecured: boolean;
 }
+
+/** The kind of the records of `@Lazy()` controllers (`lazyRecords.of`), as `leyyo gen` writes it. */
+const LAZY_KIND = 'ws-controller';
 
 /** A marker that marks nothing, until the server reports its endpoints. */
 const noop = (): void => undefined;
@@ -599,17 +610,30 @@ class WsServerImpl implements WsServer {
         },
       );
     }
-    this._lazy.set(fqn, { options, host, compile: {}, isConnectionSecured: false });
+    this._lazy.set(fqn, {
+      options,
+      host,
+      isRecorded: false,
+      compile: {},
+      isConnectionSecured: false,
+    });
   }
 
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): WsProvider | undefined {
     this._isMounted = true;
+    const records = this._records();
     const given =
       options.controllers ?? (options.container ?? globalContainer).classesBy(controllerDef);
     const controllers = given.filter((cls) => {
       const fqn = nameOf(cls);
+      if (records.delete(fqn)) {
+        // A class of `@Lazy()` loaded at start (core warns of it, unless `LEYYO_LAZY=off`) is
+        // mounted as an eager one, from its class; its record is only compared with the class.
+        lazyRecords.verify(fqn, this._recordDataOf(cls));
+        return true;
+      }
       if (!this._lazy.has(fqn)) {
         return true;
       }
@@ -618,6 +642,10 @@ class WsServerImpl implements WsServer {
       this._checkLazyClass(cls, fqn);
       return false;
     });
+    // The classes of `@Lazy()` not loaded: routed from their records, importing nothing.
+    for (const record of records.values()) {
+      this._lazy.set(record.fqn, this._fromRecord(record));
+    }
     const ws = provider.find(WsProvider);
     if (ws === undefined) {
       if (controllers.length > 0 || this._lazy.size > 0) {
@@ -1560,6 +1588,69 @@ class WsServerImpl implements WsServer {
   }
 
   /**
+   * The records of the `@Lazy()` controllers (`lazyRecords.of('ws-controller')`), by FQN.
+   * @throws {DeveloperError} `leyyo.websocket.duplicate-controller` for a class with a record that
+   * `wsServer.lazy` declares too.
+   */
+  private _records(): Map<string, LazyRecord> {
+    const records = new Map<string, LazyRecord>();
+    for (const record of lazyRecords.of(LAZY_KIND)) {
+      if (this._lazy.get(record.fqn)?.isRecorded === false) {
+        throw setupError(
+          'leyyo.websocket.duplicate-controller',
+          `The WebSocket controller ${record.fqn} is marked @Lazy() and declared with wsServer.lazy as well`,
+          {
+            controller: record.fqn,
+            file: record.file,
+            hint: 'A lazy controller is known by its FQN and routed its types once, so it has one declaration: the record leyyo gen wrote of its @Lazy() class, or wsServer.lazy.',
+            fix: `Keep @Lazy() on the class and remove wsServer.lazy('${record.fqn}', { ... }), or the other way round.`,
+          },
+        );
+      }
+      records.set(record.fqn, record);
+    }
+    return records;
+  }
+
+  /**
+   * A lazy controller from the record of its `@Lazy()` class: the types of its `@OnMessage`
+   * methods, as `leyyo gen` read them.
+   * @throws {DeveloperError} `leyyo.websocket.no-types` for a record without a type.
+   */
+  private _fromRecord(record: LazyRecord): LazyController {
+    // The record holds what the decorators were given; the area knows its shape.
+    const data = record.data as Partial<LazyHostData>;
+    const types = (data.methods ?? []).flatMap((m) => m.args as readonly string[]);
+    if (types.length === 0) {
+      throw setupError(
+        'leyyo.websocket.no-types',
+        `The record of the lazy WebSocket controller ${record.fqn} has no message type`,
+        {
+          controller: record.fqn,
+          file: record.file,
+          hint: 'A lazy controller is routed at start the types of the @OnMessage methods its record lists, before its class is loaded; without one it would never run.',
+          fix: 'Give the class an @OnMessage method and run leyyo gen; never edit src/leyyo.lazy.gen.ts by hand.',
+        },
+      );
+    }
+    return {
+      options: { types },
+      host: this._lazyHost(record.fqn),
+      isRecorded: true,
+      compile: {},
+      isConnectionSecured: false,
+    };
+  }
+
+  /**
+   * The declaration of a controller class in the shape of its record, so `lazyRecords.verify`
+   * compares the two: built by `lazyRecords.hostDataOf`, in the order of `leyyo gen`.
+   */
+  private _recordDataOf(cls: AnyClass): LazyHostData {
+    return lazyRecords.hostDataOf(cls, { host: controllerDef, method: messageDef });
+  }
+
+  /**
    * The declaration of a lazy controller through `lazyHost` of `@leyyo/core`, with the server's
    * errors.
    * @throws {DeveloperError} `leyyo.websocket.invalid-controller` for a malformed FQN.
@@ -1632,6 +1723,10 @@ class WsServerImpl implements WsServer {
       );
     }
     this._checkLazyClass(cls, fqn);
+    if (declared.isRecorded) {
+      // The class keeps the declaration: compared with its record, a stale one is a warning.
+      lazyRecords.verify(fqn, this._recordDataOf(cls));
+    }
     wsApiCheck.check(cls, messageDef);
     const handled = new Map<string, Handled>();
     for (const entry of registry.decoratorsOf(cls, { def: messageDef })) {
@@ -1646,6 +1741,9 @@ class WsServerImpl implements WsServer {
         isConnectionSecured: declared.isConnectionSecured,
       });
       handled.set(type, closed === undefined ? { plan } : { plan, closed });
+    }
+    if (declared.isRecorded) {
+      return handled;
     }
     const types = declared.options.types;
     const unhandled = types.filter((t) => !handled.has(t));

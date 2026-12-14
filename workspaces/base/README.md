@@ -440,6 +440,16 @@ wsServer.lazy('velo.reports.ReportSocket', { types: ['reports.build'] });
   controller: it is compiled when its first message comes, never mounted as an eager one too; a
   connection handler on it then stops the start (`leyyo.websocket.lazy-lifecycle-handler`; websocket-t174, websocket-t176). A class
   of `@WsController` that `wsServer.lazy` does not name stays eager.
+- **`@Lazy()` on the class** (common-1665) keeps the declaration on the class instead of
+  `wsServer.lazy`: `@Lazy() @Fqn('velo.reports.ReportSocket') @WsController()`, and `leyyo gen`
+  writes its record (kind `ws-controller`, the types of its `@OnMessage` methods) and its unit into
+  `src/leyyo.lazy.gen.ts`. The mount routes the record's types without importing the class; the
+  first message loads it and compares it with its record (`lazyRecords.verify`): a stale record
+  (the class changed since `leyyo gen`) is a warning, `leyyo.core.lazy.stale.record`, and a type
+  the class no longer handles fails its messages (websocket-t199). A class of `@Lazy()` that loaded
+  at start is mounted as an eager one and compared with its record. A record without a type
+  (`leyyo.websocket.no-types`) and a class with a record that `wsServer.lazy` names too
+  (`leyyo.websocket.duplicate-controller`) stop the start (websocket-t200).
 - **What stays eager.** The transport library (`ws`, Socket.IO) loads at start whatever the
   controllers are: `native` is used before any connection, the packages re-export values of the
   library, and the upgrade would turn async.

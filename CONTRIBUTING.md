@@ -45,7 +45,11 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
   of `@leyyo/core` (`handler/lazy-host.ts`), as `listeners.lazy` of leyyo/broker-mono is: its
   types are routed at mount, the class loads on the first message of one of them, and a failed
   load answers that message (a hidden 500) and loads again on the next. It takes only
-  `@OnMessage` methods; a `@WsController` class stays eager.
+  `@OnMessage` methods; a `@WsController` class stays eager. A `@Lazy() @WsController` class
+  (common-1665) keeps its declaration on the class: `mount` routes it from its record
+  (`lazyRecords.of('ws-controller')`, `{ options, methods: [{ member, args }] }`) through the same
+  path, and compares the loaded class with it (`lazyRecords.verify` of `lazyRecords.hostDataOf`);
+  one loaded at start is mounted eagerly and compared there.
 
 ## Code
 

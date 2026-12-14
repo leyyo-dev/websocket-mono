@@ -2,7 +2,11 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   type AnyClass,
+  catalog,
   defineUnit,
+  developerWarnings,
+  Lazy,
+  lazyRecords,
   Fqn,
   HIDDEN_ERROR_NAME,
   Input,
@@ -30,6 +34,8 @@ afterEach(async () => {
   wsServer.$testReset();
   provider.$testClear('ws');
   provider.$testClear('http-server');
+  catalog.$testReset();
+  developerWarnings.$testReset();
   logger.$testReset();
 });
 
@@ -289,6 +295,129 @@ describe('a lazy controller', () => {
     assert.throws(
       () => wsServer.mount({ controllers: [ConnectingSocket] }),
       testMatch.error({ code: 'leyyo.websocket.lazy-lifecycle-handler' }),
+    );
+  });
+});
+
+/** The stale-record warnings about the FQN among the captured lines. */
+const staleOf = (lines: readonly LogRecord[], fqn: string): number =>
+  lines.filter(
+    (l) => l.error?.code === 'leyyo.core.lazy.stale.record' && l.error.params?.['fqn'] === fqn,
+  ).length;
+
+interface RecordedSocket {
+  readonly fqn: string;
+  readonly type: string;
+  /** How many times its file was imported. */
+  loads: number;
+}
+
+/**
+ * Registers the record of a `@Lazy()` controller, as `src/leyyo.lazy.gen.ts` does: `recorded` is
+ * the type `leyyo gen` read from the class, `declared` the one the class has when it is imported
+ * (they differ for a stale record). Every call gives a new FQN and type.
+ */
+const recordedSocket = (declared?: string): RecordedSocket => {
+  sequence++;
+  const fqn = `test.lazy.Recorded${String(sequence)}Socket`;
+  const type = `reports.recorded${String(sequence)}-build`;
+  const socket: RecordedSocket = { fqn, type, loads: 0 };
+  let isDefined = false;
+  const data = { options: {}, methods: [{ member: 'build', args: [type] }] };
+  lazyRecords.register({
+    fqn,
+    kind: 'ws-controller',
+    file: `src/recorded-${String(sequence)}.socket.ts`,
+    data,
+    hash: lazyRecords.hashOf('ws-controller', data),
+    load: async () => {
+      socket.loads++;
+      await testTool.settle(5);
+      if (!isDefined) {
+        lazySocketClass(fqn, declared ?? type);
+        isDefined = true;
+      }
+    },
+  });
+  return socket;
+};
+
+/** The class of a `@Lazy()` controller, as its module defines it. */
+const lazySocketClass = (fqn: string, type: string): AnyClass => {
+  @Lazy()
+  @Fqn(fqn)
+  @WsController()
+  class RecordedSocket {
+    @OnMessage(type)
+    @Input('string')
+    @Output('string')
+    build(data: string): string {
+      return `recorded ${data}`;
+    }
+  }
+  return RecordedSocket;
+};
+
+describe('a @Lazy() controller (common-1665)', () => {
+  test('[websocket-t199] its record routes its types without importing the class, which loads once on the first message; a stale record warns', async () => {
+    const lines = logger.$testCapture();
+    const socket = recordedSocket();
+    const stale = recordedSocket('reports.renamed-build');
+    attach();
+    wsServer.mount({ controllers: [] });
+    assert.ok(wsServer.types.includes(socket.type));
+    assert.equal(socket.loads, 0);
+    const { session, closes } = connect();
+    const answers = await Promise.all([
+      ask(session, socket.type, 'a'),
+      ask(session, socket.type, 'b'),
+    ]);
+    testMatch.same(answers, [{ data: 'recorded a' }, { data: 'recorded b' }]);
+    assert.equal(socket.loads, 1);
+    // The class declares what its record holds: no warning.
+    assert.equal(staleOf(lines, socket.fqn), 0);
+    // The class of a stale record no longer handles the recorded type: a warning, and an error.
+    testMatch.like(await ask(session, stale.type, 'c'), { error: {} });
+    assert.equal(staleOf(lines, stale.fqn), 1);
+    testMatch.same(closes, []);
+    session.closed(1000, '');
+  });
+
+  test('[websocket-t200] a class with a record is mounted eagerly when it loaded at start; a record needs a type and one declaration', async () => {
+    const lines = logger.$testCapture();
+    const early = recordedSocket();
+    const cls = lazySocketClass(early.fqn, early.type);
+    attach();
+    wsServer.mount({ controllers: [cls] });
+    const { session } = connect();
+    testMatch.same(await ask(session, early.type, 'a'), { data: 'recorded a' });
+    assert.equal(early.loads, 0);
+    assert.equal(staleOf(lines, early.fqn), 0);
+    session.closed(1000, '');
+
+    await wsServer.close();
+    wsServer.$testReset();
+    const twice = recordedSocket();
+    wsServer.lazy(twice.fqn, { types: [twice.type] });
+    assert.throws(
+      () => wsServer.mount({ controllers: [] }),
+      testMatch.error({ code: 'leyyo.websocket.duplicate-controller' }),
+    );
+
+    wsServer.$testReset();
+    catalog.$testReset();
+    const data = { options: {}, methods: [] };
+    lazyRecords.register({
+      fqn: 'test.lazy.EmptySocket',
+      kind: 'ws-controller',
+      file: 'src/empty.socket.ts',
+      data,
+      hash: lazyRecords.hashOf('ws-controller', data),
+      load: () => Promise.resolve(),
+    });
+    assert.throws(
+      () => wsServer.mount({ controllers: [] }),
+      testMatch.error({ code: 'leyyo.websocket.no-types' }),
     );
   });
 });
