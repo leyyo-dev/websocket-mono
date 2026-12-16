@@ -55,6 +55,7 @@ import {
   testResets,
   type StopWork,
 } from '@leyyo/core';
+import { wsErrorFilters } from './error-filters.ts';
 import { HttpServerProvider } from '@leyyo/server';
 import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
 import { wsCall } from './ws-call.ctx.ts';
@@ -1527,10 +1528,10 @@ class WsServerImpl implements WsServer {
     } else if (this._isAuthRequired && !connection.isAuthenticated) {
       // Before the connection authenticated: no handler, and no word of which types have one.
       const result = toErrorResult(new UnauthenticatedConnectionError(), asl.correlationId);
-      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+      answer = answerOf(result, read(), message.type);
     } else if (mounted === undefined) {
       const [result, language] = await this._notFound(connection, message.type);
-      answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, language);
+      answer = answerOf(result, language, message.type);
       // A type no handler takes comes from the client; it never becomes a label of its own.
       wsMetrics.handled('unknown', 'error');
     } else {
@@ -1544,13 +1545,13 @@ class WsServerImpl implements WsServer {
         });
         const result = toErrorResult(handled.failed, asl.correlationId);
         wsMetrics.handled(message.type, 'error');
-        answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+        answer = answerOf(result, read(), message.type);
       } else if (handled.closed !== undefined) {
         // The client sees a hidden 500; the log names the problem, as the warning at start did.
         log.error('a closed websocket handler was called', handled.closed, { type: message.type });
         const result = toErrorResult(handled.closed, asl.correlationId);
         wsMetrics.handled(message.type, 'error');
-        answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+        answer = answerOf(result, read(), message.type);
       } else {
         // A message runs in a fork of the connection's context: its path and connection id, and
         // the type of a handled message as its own `event`.
@@ -1565,7 +1566,7 @@ class WsServerImpl implements WsServer {
         });
         this._logFailure(result);
         wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
-        answer = withLanguage(result.ok ? { data: result.body } : { error: result.body }, read());
+        answer = answerOf(result, read(), message.type);
       }
     }
     this._answer(connection, message, answer);
@@ -1870,10 +1871,7 @@ class WsServerImpl implements WsServer {
         asl.correlationId,
       );
       return {
-        answer: withLanguage(
-          result.ok ? { data: result.body } : { error: result.body },
-          readLanguage(),
-        ),
+        answer: answerOf(result, readLanguage(), 'auth'),
         isRejected: false,
       };
     }
@@ -1896,7 +1894,7 @@ class WsServerImpl implements WsServer {
       });
       if (!result.ok) {
         this._logFailure(result);
-        return { answer: withLanguage({ error: result.body }, read()), isRejected: true };
+        return { answer: answerOf(result, read(), 'auth'), isRejected: true };
       }
       // The claims its security middleware verified (`@Authenticate` writes them).
       claims = context?.find(AUTH_CLAIMS) ?? claims;
@@ -2011,6 +2009,18 @@ interface AnswerLanguage {
 /** The language of the running call. */
 function readLanguage(): AnswerLanguage {
   return { given: callLanguage.given, locale: callLanguage.locale };
+}
+
+/**
+ * The answer of a result: its data, or its error through the error filters (`wsErrorFilters`),
+ * with the locale of its texts (`withLanguage`).
+ */
+function answerOf(result: HandlerResult, call: AnswerLanguage, type: string): WsAnswer {
+  if (result.ok) {
+    return withLanguage({ data: result.body }, call);
+  }
+  const body = wsErrorFilters.answer({ error: result.error, body: result.body, type });
+  return withLanguage({ error: body }, call);
 }
 
 /**

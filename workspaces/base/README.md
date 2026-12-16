@@ -498,6 +498,24 @@ the server answers it with `pong` and the same data, or as the answer the client
 a handler or a metric. `error` carries the error of a message sent without asking for an answer;
 `auth` is above.
 
+## Error filters
+
+`wsErrorFilters.add(filter)` changes the answer of an error class on this transport, as
+`httpErrorFilters` of `@leyyo/server` does for HTTP. A filter gets the error as it is, the standard
+body (`ErrorResponse`, already in the message's language, 5xx hidden) and the message type, and
+gives a body or `undefined` for the next filter; the standard body is the last. A filter that
+throws is logged and skipped.
+
+```ts
+wsErrorFilters.add(({ error, body }) =>
+  error instanceof OrderLockedError
+    ? { ...body, params: { ...body.params, retry: true } }
+    : undefined,
+);
+```
+
+The filters are the application's; a controller or a handler has none of its own yet.
+
 ## Metrics
 
 `wsMetrics` measures the server through `metricFactory` of `@leyyo/core`. `@leyyo/app-infra` plugs

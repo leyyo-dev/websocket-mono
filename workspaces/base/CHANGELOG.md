@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.46 (2026-12-16)
+
+wsErrorFilters: the application changes error answers on WebSockets (websocket-14)
+
 ## 2.0.45 (2026-12-16)
 
 messageRate: messages per connection per window (websocket-13)

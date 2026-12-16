@@ -4,7 +4,7 @@ import { testMatch } from '@leyyo/core/testing';
 import { Output, provider } from '@leyyo/core';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
-import { OnMessage, WsController, wsServer } from '@leyyo/websocket';
+import { OnMessage, WsController, wsErrorFilters, wsServer } from '@leyyo/websocket';
 import { WebSocket, WsLibProvider } from '@leyyo/websocket-ws';
 
 @WsController()
@@ -81,6 +81,33 @@ describe('ws frames', () => {
     socket.send(JSON.stringify({ type: 'echo', id: 1 }));
     testMatch.same(await answer, { type: 'echo', replyTo: 1, data: 'echo' });
     socket.close();
+  });
+
+  test('[websocket-t203] an error filter changes the answer of an error class (websocket-14)', async () => {
+    const seen: string[] = [];
+    wsErrorFilters.add(() => {
+      throw new TypeError('a broken filter is skipped');
+    });
+    wsErrorFilters.add(({ error, body, type }) => {
+      seen.push(`${error.name}:${type}`);
+      return body.name === 'leyyo.websocket.MessageNotFoundError'
+        ? { ...body, message: 'No such message' }
+        : undefined;
+    });
+    try {
+      const { socket, frame } = await open(url);
+      const next = frame();
+      socket.send(JSON.stringify({ type: 'nobody.listens', id: 7 }));
+      const answer = await next;
+      testMatch.like(answer, { type: 'error', replyTo: 7, data: { message: 'No such message' } });
+      const echo = frame();
+      socket.send(JSON.stringify({ type: 'echo', id: 8 }));
+      testMatch.same(await echo, { type: 'echo', replyTo: 8, data: 'echo' });
+      testMatch.same(seen, ['MessageNotFoundError:nobody.listens']);
+      socket.close();
+    } finally {
+      wsErrorFilters.$testReset();
+    }
   });
 
   test('[websocket-t92] the heartbeat closes a client that stops answering pings', async () => {

@@ -12,6 +12,12 @@ export { UnauthenticatedConnectionError } from './ws/errors/unauthenticated-conn
 export { WsRelayUnavailableError } from './ws/errors/ws-relay-unavailable.error.ts';
 export { WsServerUnavailableError } from './ws/errors/ws-server-unavailable.error.ts';
 export { WsConfig } from './config/ws.config.ts';
+export {
+  wsErrorFilters,
+  type WsErrorCase,
+  type WsErrorFilter,
+  type WsErrorFilters,
+} from './ws/error-filters.ts';
 export { wsMetrics, type WsMessageResult, type WsMetrics } from './ws/metrics.ts';
 export {
   handshakeOf,
