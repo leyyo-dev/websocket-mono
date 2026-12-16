@@ -1,4 +1,12 @@
-import { type BaseError, type ErrorResponse, logger, testResets } from '@leyyo/core';
+import {
+  type AnyClass,
+  type BaseError,
+  builtin,
+  type ErrorResponse,
+  logger,
+  registry,
+  testResets,
+} from '@leyyo/core';
 
 /** An error to answer on a WebSocket, as an error filter sees it. */
 export interface WsErrorCase {
@@ -18,7 +26,7 @@ export interface WsErrorCase {
  * answer is the last. It runs synchronously after the handler; one that throws is logged and
  * skipped.
  */
-export type WsErrorFilter = (errorCase: WsErrorCase) => ErrorResponse | undefined;
+export type WsErrorFilterFunction = (errorCase: WsErrorCase) => ErrorResponse | undefined;
 
 /**
  * The error filters of the WebSocket server, as `httpErrorFilters` of `@leyyo/server` are for HTTP:
@@ -26,30 +34,75 @@ export type WsErrorFilter = (errorCase: WsErrorCase) => ErrorResponse | undefine
  */
 export interface WsErrorFilters {
   /** The application's filters, in the order they were added. */
-  readonly filters: readonly WsErrorFilter[];
+  readonly filters: readonly WsErrorFilterFunction[];
   /** Adds a filter for every error answer of the server; asked in the order added. */
-  add(filter: WsErrorFilter): void;
-  /** The body of the first filter that gives one; the standard body when none does. */
-  answer(errorCase: WsErrorCase): ErrorResponse;
+  add(filter: WsErrorFilterFunction): void;
+  /** The filters of a handler: its own (`@WsErrorFilter` on the method), then its controller's. */
+  ofHandler(cls: AnyClass, member: string): readonly WsErrorFilterFunction[];
+  /**
+   * The body of the first filter that gives one, `own` first (a handler's), then the
+   * application's; the standard body when none does.
+   */
+  answer(errorCase: WsErrorCase, own?: readonly WsErrorFilterFunction[]): ErrorResponse;
   /** Forgets the application's filters. Only for tests. */
   $testReset(): void;
 }
 
 const log = logger.named('leyyo.websocket.ErrorFilters');
 
-class WsErrorFiltersImpl implements WsErrorFilters {
-  private _filters: WsErrorFilter[] = [];
+const errorFilterDef = builtin('leyyo.websocket.WsErrorFilter', () =>
+  registry.define<readonly WsErrorFilterFunction[]>({
+    fqn: 'leyyo.websocket.WsErrorFilter',
+    targets: ['class', 'method'],
+    contexts: ['ws'],
+    tags: ['ws'],
+  }),
+);
 
-  get filters(): readonly WsErrorFilter[] {
+/**
+ * Error filters of a WebSocket controller (on the class) or of an `@OnMessage` handler (on the
+ * method), asked before the application's (`wsErrorFilters`): the handler's first, then its
+ * controller's.
+ */
+export const WsErrorFilter = errorFilterDef.factory((...filters: WsErrorFilterFunction[]) =>
+  errorFilterDef.decorate(filters),
+);
+
+class WsErrorFiltersImpl implements WsErrorFilters {
+  private _filters: WsErrorFilterFunction[] = [];
+  /** The filters of each handler, read from the decorators once (they never change). */
+  private readonly _byHandler = new WeakMap<
+    AnyClass,
+    Map<string, readonly WsErrorFilterFunction[]>
+  >();
+
+  get filters(): readonly WsErrorFilterFunction[] {
     return this._filters;
   }
 
-  add(filter: WsErrorFilter): void {
+  add(filter: WsErrorFilterFunction): void {
     this._filters.push(filter);
   }
 
-  answer(errorCase: WsErrorCase): ErrorResponse {
-    for (const filter of this._filters) {
+  ofHandler(cls: AnyClass, member: string): readonly WsErrorFilterFunction[] {
+    const known = this._byHandler.get(cls)?.get(member);
+    if (known !== undefined) {
+      return known;
+    }
+    const entries = registry.decoratorsOf(cls, { def: errorFilterDef });
+    const of = (isOwn: (m: string | undefined) => boolean): WsErrorFilterFunction[] =>
+      entries
+        .filter((e) => isOwn(e.member))
+        .flatMap((e) => e.options as readonly WsErrorFilterFunction[]);
+    const filters = [...of((m) => m === member), ...of((m) => m === undefined)];
+    const members = this._byHandler.get(cls) ?? new Map<string, readonly WsErrorFilterFunction[]>();
+    members.set(member, filters);
+    this._byHandler.set(cls, members);
+    return filters;
+  }
+
+  answer(errorCase: WsErrorCase, own: readonly WsErrorFilterFunction[] = []): ErrorResponse {
+    for (const filter of own.length === 0 ? this._filters : [...own, ...this._filters]) {
       try {
         const body = filter(errorCase);
         if (body !== undefined) {

@@ -1,18 +1,32 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { Output, provider } from '@leyyo/core';
+import { ForbiddenError, Output, provider } from '@leyyo/core';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
-import { OnMessage, WsController, wsErrorFilters, wsServer } from '@leyyo/websocket';
+import { OnMessage, WsController, WsErrorFilter, wsErrorFilters, wsServer } from '@leyyo/websocket';
 import { WebSocket, WsLibProvider } from '@leyyo/websocket-ws';
 
 @WsController()
+@WsErrorFilter(({ body }) => ({ ...body, message: 'by the controller' }))
 class EchoSocket {
   @OnMessage('echo')
   @Output('string')
   echo(): string {
     return 'echo';
+  }
+
+  @OnMessage('fail.own')
+  @WsErrorFilter(({ body }) => ({ ...body, message: 'by the handler' }))
+  @Output('string')
+  failOwn(): string {
+    throw new ForbiddenError();
+  }
+
+  @OnMessage('fail.class')
+  @Output('string')
+  failClass(): string {
+    throw new ForbiddenError();
   }
 }
 
@@ -104,6 +118,24 @@ describe('ws frames', () => {
       socket.send(JSON.stringify({ type: 'echo', id: 8 }));
       testMatch.same(await echo, { type: 'echo', replyTo: 8, data: 'echo' });
       testMatch.same(seen, ['MessageNotFoundError:nobody.listens']);
+      socket.close();
+    } finally {
+      wsErrorFilters.$testReset();
+    }
+  });
+
+  test("[websocket-t204] the filters of a handler come first, then its controller's, then the application's", async () => {
+    wsErrorFilters.add(({ body }) => ({ ...body, message: 'by the application' }));
+    try {
+      const { socket, frame } = await open(url);
+      for (const [type, message] of [
+        ['fail.own', 'by the handler'],
+        ['fail.class', 'by the controller'],
+      ] as const) {
+        const next = frame();
+        socket.send(JSON.stringify({ type, id: type }));
+        testMatch.like(await next, { type: 'error', replyTo: type, data: { message } });
+      }
       socket.close();
     } finally {
       wsErrorFilters.$testReset();

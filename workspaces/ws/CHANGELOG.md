@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-16)
+
+@WsErrorFilter on controllers and handlers (websocket-14)
+
 ## 2.0.31 (2026-12-16)
 
 wsErrorFilters: the application changes error answers on WebSockets (websocket-14)

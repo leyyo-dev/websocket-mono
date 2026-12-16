@@ -500,7 +500,7 @@ a handler or a metric. `error` carries the error of a message sent without askin
 
 ## Error filters
 
-`wsErrorFilters.add(filter)` changes the answer of an error class on this transport, as
+`wsErrorFilters.add(filter)` (a `WsErrorFilterFunction`) changes the answer of an error class on this transport, as
 `httpErrorFilters` of `@leyyo/server` does for HTTP. A filter gets the error as it is, the standard
 body (`ErrorResponse`, already in the message's language, 5xx hidden) and the message type, and
 gives a body or `undefined` for the next filter; the standard body is the last. A filter that
@@ -514,7 +514,9 @@ wsErrorFilters.add(({ error, body }) =>
 );
 ```
 
-The filters are the application's; a controller or a handler has none of its own yet.
+`@WsErrorFilter(filter)` on a controller or an `@OnMessage` method adds filters of its own, asked
+first: the handler's, then its controller's, then the application's. A message no handler takes,
+and a lazy controller that cannot load, have only the application's.
 
 ## Metrics
 

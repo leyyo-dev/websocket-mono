@@ -1551,7 +1551,7 @@ class WsServerImpl implements WsServer {
         log.error('a closed websocket handler was called', handled.closed, { type: message.type });
         const result = toErrorResult(handled.closed, asl.correlationId);
         wsMetrics.handled(message.type, 'error');
-        answer = answerOf(result, read(), message.type);
+        answer = answerOf(result, read(), message.type, handled.plan);
       } else {
         // A message runs in a fork of the connection's context: its path and connection id, and
         // the type of a handled message as its own `event`.
@@ -1566,7 +1566,7 @@ class WsServerImpl implements WsServer {
         });
         this._logFailure(result);
         wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
-        answer = answerOf(result, read(), message.type);
+        answer = answerOf(result, read(), message.type, handled.plan);
       }
     }
     this._answer(connection, message, answer);
@@ -2012,14 +2012,20 @@ function readLanguage(): AnswerLanguage {
 }
 
 /**
- * The answer of a result: its data, or its error through the error filters (`wsErrorFilters`),
- * with the locale of its texts (`withLanguage`).
+ * The answer of a result: its data, or its error through the error filters (those of `plan`'s
+ * handler and controller, then `wsErrorFilters`), with the locale of its texts (`withLanguage`).
  */
-function answerOf(result: HandlerResult, call: AnswerLanguage, type: string): WsAnswer {
+function answerOf(
+  result: HandlerResult,
+  call: AnswerLanguage,
+  type: string,
+  plan?: HandlerPlan,
+): WsAnswer {
   if (result.ok) {
     return withLanguage({ data: result.body }, call);
   }
-  const body = wsErrorFilters.answer({ error: result.error, body: result.body, type });
+  const own = plan === undefined ? [] : wsErrorFilters.ofHandler(plan.host, plan.member);
+  const body = wsErrorFilters.answer({ error: result.error, body: result.body, type }, own);
   return withLanguage({ error: body }, call);
 }
 

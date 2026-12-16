@@ -13,9 +13,10 @@ export { WsRelayUnavailableError } from './ws/errors/ws-relay-unavailable.error.
 export { WsServerUnavailableError } from './ws/errors/ws-server-unavailable.error.ts';
 export { WsConfig } from './config/ws.config.ts';
 export {
+  WsErrorFilter,
   wsErrorFilters,
   type WsErrorCase,
-  type WsErrorFilter,
+  type WsErrorFilterFunction,
   type WsErrorFilters,
 } from './ws/error-filters.ts';
 export { wsMetrics, type WsMessageResult, type WsMetrics } from './ws/metrics.ts';
