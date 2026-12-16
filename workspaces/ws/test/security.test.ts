@@ -323,3 +323,36 @@ describe('slow clients and shutdown', () => {
     assert.ok(received.includes('\u0003\u00e9going away'));
   });
 });
+
+describe('message rate', () => {
+  let url = '';
+
+  beforeAll(async () => {
+    ({ url } = await serve({ messageRate: { limit: 3, windowMs: 60_000 } }));
+  });
+
+  afterAll(stop);
+
+  test('[websocket-t201] more messages in a window than the rate closes the connection (1008) (websocket-13)', async () => {
+    const client = await open(url);
+    for (let index = 0; index < 3; index += 1) {
+      assert.equal(await ask(client.socket, 'tenant.read'), null);
+    }
+    client.socket.send(JSON.stringify({ type: 'tenant.read' }));
+    assert.equal(await client.closed, 1008);
+    // Another connection has a window of its own.
+    const next = await open(url);
+    assert.equal(await ask(next.socket, 'tenant.read'), null);
+    next.socket.close();
+  });
+
+  test('[websocket-t202] a rate that is not whole numbers of 1 or more is a developer error', () => {
+    assert.throws(
+      () =>
+        WsLibProvider.create('bad-rate')
+          .ws({ messageRate: { limit: 0, windowMs: 1_000 } })
+          .attach(),
+      testMatch.error({ code: 'leyyo.websocket.invalid-message-rate' }),
+    );
+  });
+});

@@ -20,6 +20,7 @@ export {
   type WsAnswer,
   type WsHandshake,
   type WsInbound,
+  type WsMessageRate,
   type WsOptions,
   type WsRelay,
   type WsRelayMessage,

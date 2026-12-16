@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-16)
+
+messageRate: messages per connection per window (websocket-13)
+
 ## 2.0.29 (2026-12-14)
 
 Prove end to end what only unit tests covered (common-1392)

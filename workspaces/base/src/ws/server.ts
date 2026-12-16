@@ -342,6 +342,10 @@ class Connection implements WsConnection {
   expiryTimer: NodeJS.Timeout | undefined;
   /** Its messages whose handlers run now. */
   inFlight = 0;
+  /** When its window of `messageRate` started, in ms of `Date.now()`. */
+  windowStartedAt = 0;
+  /** Its messages in the current window of `messageRate`. */
+  windowCount = 0;
   /**
    * Whether its credentials expired while a plug keeps its running messages (`expiryGraceMs`):
    * no new message is taken, and it closes once they ended or the grace is over.
@@ -861,6 +865,7 @@ class WsServerImpl implements WsServer {
       }
     }
     const maxInFlight = this._provider?.maxMessagesInFlight ?? 32;
+    const rate = this._provider?.messageRate;
     return {
       receive: (message) => {
         if (this._isClosing || connection.isExpiring) {
@@ -871,6 +876,18 @@ class WsServerImpl implements WsServer {
         if (connection.inFlight >= maxInFlight) {
           connection.close(1008, 'too many messages in flight');
           return;
+        }
+        if (rate !== undefined) {
+          const now = Date.now();
+          if (now - connection.windowStartedAt >= rate.windowMs) {
+            connection.windowStartedAt = now;
+            connection.windowCount = 0;
+          }
+          connection.windowCount += 1;
+          if (connection.windowCount > rate.limit) {
+            connection.close(1008, 'too many messages');
+            return;
+          }
         }
         connection.inFlight += 1;
         void this._trackOwn(within, (own) =>

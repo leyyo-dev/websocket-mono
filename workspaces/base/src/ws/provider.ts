@@ -74,6 +74,14 @@ export interface WsSessions {
   open(socket: WsSocket, handshake: WsHandshake): WsSession;
 }
 
+/** The messages one connection may send in a window of time (`messageRate` of `WsOptions`). */
+export interface WsMessageRate {
+  /** The messages a window takes; one more closes the connection. */
+  readonly limit: number;
+  /** The length of a window, counted from its first message. */
+  readonly windowMs: number;
+}
+
 /** Leyyo options of every WebSocket server (`.ws(...)`). */
 export interface WsOptions {
   /**
@@ -138,6 +146,13 @@ export interface WsOptions {
    * beyond it closes the connection (1008, policy violation).
    */
   readonly maxMessagesInFlight?: number;
+  /**
+   * The messages one connection may send in a window of time, a fixed window counted from its
+   * first message (`{ limit: 100, windowMs: 10_000 }`); none by default. A message beyond it closes
+   * the connection (1008, policy violation): `maxMessagesInFlight` caps the handlers running at
+   * once, this caps a client that sends quick messages one after another.
+   */
+  readonly messageRate?: WsMessageRate;
   /**
    * The bytes one connection may have waiting to go out; 4 MB by default. A send beyond it closes
    * the connection (1013, try again later) instead of buffering without end for a slow client.
@@ -280,6 +295,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly isBaggageTrusted: boolean | undefined;
   /** The messages of one connection whose handlers run at the same time. */
   readonly maxMessagesInFlight: number;
+  /** The messages one connection may send in a window of time; `undefined` for no limit. */
+  readonly messageRate: WsMessageRate | undefined;
   /** The bytes one connection may have waiting to go out. */
   readonly maxBufferedBytes: number;
   /** How long a shutdown waits for the close handshakes. */
@@ -347,6 +364,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.plugs = [...(options.plugs ?? [])];
     this.isBaggageTrusted = options.isBaggageTrusted;
     this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
+    this.messageRate = this._rateOf(options.messageRate);
     this.maxBufferedBytes = options.maxBufferedBytes ?? 4_194_304;
     this.closeTimeoutMs = options.closeTimeoutMs ?? 5_000;
     this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
@@ -383,6 +401,34 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
    * origin of the upgrade itself (`host`, its `Host` header). A client without `Origin` (not a
    * browser) may.
    */
+  /**
+   * `messageRate`, checked.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-message-rate`.
+   */
+  private _rateOf(rate: WsMessageRate | undefined): WsMessageRate | undefined {
+    if (rate === undefined) {
+      return undefined;
+    }
+    if (
+      !Number.isSafeInteger(rate.limit) ||
+      rate.limit < 1 ||
+      !Number.isSafeInteger(rate.windowMs) ||
+      rate.windowMs < 1
+    ) {
+      throw new DeveloperError(
+        'leyyo.websocket.invalid-message-rate',
+        'The message rate is a whole limit and a whole window of milliseconds, both 1 or more',
+        {
+          limit: rate.limit,
+          windowMs: rate.windowMs,
+          hint: 'A connection that sends more than limit messages in windowMs is closed (1008).',
+          fix: 'WsLibProvider.create().ws({ messageRate: { limit: 100, windowMs: 10_000 } }).attach().',
+        },
+      );
+    }
+    return { limit: rate.limit, windowMs: rate.windowMs };
+  }
+
   protected isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
     return originCheck.isAllowed(origin, host, this._origins);
   }

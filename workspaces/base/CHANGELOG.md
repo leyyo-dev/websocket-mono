@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.45 (2026-12-16)
+
+messageRate: messages per connection per window (websocket-13)
+
 ## 2.0.44 (2026-12-14)
 
 Route @Lazy() WebSocket controllers from their records (common-1665)
