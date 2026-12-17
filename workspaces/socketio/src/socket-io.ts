@@ -112,7 +112,26 @@ export class SocketIoProvider extends WsProvider<Server> {
           socket.once('close', () => {
             this._upgraded.delete(socket);
           });
-          engine.handleUpgrade(request, socket, head);
+          // Credentials that came with the upgrade are checked before Socket.IO takes it: a
+          // refusal is an HTTP answer (401 with its challenge); `allowRequest` could only answer
+          // Socket.IO's own 400 or 403.
+          const handshake = handshakeOf({
+            url: request.url ?? '/',
+            headers: request.headers,
+            remoteAddress: request.socket.remoteAddress,
+          });
+          void sessions.authorize(handshake).then(
+            (refusal) => {
+              if (refusal !== undefined) {
+                this.refuseUpgrade(socket, refusal);
+                return;
+              }
+              engine.handleUpgrade(request, socket, head);
+            },
+            () => {
+              socket.destroy();
+            },
+          );
         },
       });
     }

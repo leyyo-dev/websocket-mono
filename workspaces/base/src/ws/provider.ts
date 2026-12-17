@@ -1,3 +1,5 @@
+import { STATUS_CODES } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { PublicError } from '@leyyo/core';
 import type { HttpUpgrade } from '@leyyo/server';
@@ -69,8 +71,29 @@ export interface WsSession {
   closed(code: number, reason: string): void;
 }
 
+/**
+ * The answer to an upgrade the security of the connect handlers refused (websocket-167): the
+ * status (401, 403, ...), the headers the error asked for (`WWW-Authenticate` of a 401) and the
+ * error body, as an HTTP answer of the server would carry them.
+ */
+export interface WsRefusal {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: PublicError;
+}
+
 /** Where a provider hands its new connections: the server. */
 export interface WsSessions {
+  /**
+   * Runs the security middleware of the `@OnConnect` handlers on the upgrade request, before the
+   * provider accepts the connection (websocket-167): credentials that came with the upgrade (a
+   * header, a cookie) and do not pass refuse it with the status of HTTP, so a client learns of it
+   * as of any refused request. `undefined` when they pass (the connect handlers then run on the
+   * connection, their security again). Authentication by the first message (`@OnAuthenticate`)
+   * is not concerned: its connect handlers are `@Public`, and its refusals stay closes (1008),
+   * the only answer a browser can read.
+   */
+  authorize(handshake: WsHandshake): Promise<WsRefusal | undefined>;
   open(socket: WsSocket, handshake: WsHandshake): WsSession;
 }
 
@@ -431,6 +454,25 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
 
   protected isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
     return originCheck.isAllowed(origin, host, this._origins);
+  }
+
+  /**
+   * Answers a refused upgrade on its socket and closes it: the status, the headers of the refusal
+   * and its JSON body, as HTTP/1.1 (websocket-167).
+   */
+  protected refuseUpgrade(socket: Duplex, refusal: WsRefusal): void {
+    const body = JSON.stringify(refusal.body);
+    const lines = [
+      `HTTP/1.1 ${String(refusal.status)} ${STATUS_CODES[refusal.status] ?? 'Error'}`,
+      'Connection: close',
+      'Content-Type: application/json; charset=utf-8',
+      `Content-Length: ${String(Buffer.byteLength(body))}`,
+      // Header values of an error are the server's own; a line break would split the answer.
+      ...Object.entries(refusal.headers)
+        .filter(([name, value]) => !/[\r\n]/.test(name) && !/[\r\n]/.test(value))
+        .map(([name, value]) => `${name}: ${value}`),
+    ];
+    socket.end(`${lines.join('\r\n')}\r\n\r\n${body}`);
   }
 
   /**

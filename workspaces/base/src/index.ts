@@ -33,6 +33,7 @@ export {
   type WsRelayMessage,
   type WsSendFields,
   type WsSession,
+  type WsRefusal,
   type WsSessions,
   type WsSetupOptions,
   type WsSocket,

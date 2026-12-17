@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.23 (2026-12-17)
+
+Refuse the upgrade with 401 when credentials do not pass
+
 ## 2.0.22 (2026-12-07)
 
 Raise the websocket floor of the ws and socket.io drivers to WsUpgradeSource

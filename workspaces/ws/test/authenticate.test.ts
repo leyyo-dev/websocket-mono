@@ -10,7 +10,7 @@ import {
   provider,
   type HandlerContext,
 } from '@leyyo/core';
-import { Authenticate, PlainSecurityProvider } from '@leyyo/security';
+import { Authenticate, CredentialsInvalidError, PlainSecurityProvider } from '@leyyo/security';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import { OnConnect, OnMessage, WsController, wsServer } from '@leyyo/websocket';
@@ -52,6 +52,30 @@ function outcomeOf(url: string, headers: Record<string, string>): Promise<number
   });
 }
 
+/** Opens a client whose upgrade must be refused: the status and headers of the HTTP answer. */
+function refusalOf(
+  url: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; headers: Record<string, unknown>; body: string }> {
+  const socket = new WebSocket(url, { headers });
+  return new Promise((resolve, reject) => {
+    socket.once('unexpected-response', (_request, response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk: string) => {
+        body += chunk;
+      });
+      response.on('end', () => {
+        resolve({ status: response.statusCode ?? 0, headers: response.headers, body });
+      });
+    });
+    socket.once('open', () => {
+      socket.close();
+      reject(new Error('the upgrade was accepted'));
+    });
+  });
+}
+
 describe('@Authenticate on @OnConnect', () => {
   let url = '';
 
@@ -62,9 +86,10 @@ describe('@Authenticate on @OnConnect', () => {
         schemes: {
           key: {
             extract: (ctx) => ctx.find(CALL_REQUEST)?.headers['api-key'],
+            challenge: () => 'ApiKey realm="ws"',
             verify: (credential, ctx) => {
               if (credential !== 'good') {
-                return Promise.reject(new Error('refused'));
+                return Promise.reject(new CredentialsInvalidError());
               }
               ctx.set(AUTH_CLAIMS, { sub: 'u-1' });
               return undefined;
@@ -91,10 +116,22 @@ describe('@Authenticate on @OnConnect', () => {
     provider.$testClear('security');
   });
 
-  test('[websocket-t198] a connection without a credential is closed before its connect handler runs; one with a good key stays', async () => {
-    const refused = await outcomeOf(url, {});
-    assert.notEqual(refused, 'open');
+  test('[websocket-t198] a connection without a credential is refused before its connect handler runs; one with a good key stays', async () => {
+    assert.equal((await refusalOf(url, {})).status, 401);
     assert.deepEqual(connected, []);
+    assert.equal(await outcomeOf(url, { 'Api-Key': 'good' }), 'open');
+    assert.deepEqual(connected, ['u-1']);
+  });
+
+  test('[websocket-t205] credentials that do not pass refuse the upgrade with 401 and its challenge, before any connect handler runs', async () => {
+    connected.length = 0;
+    const refused = await refusalOf(url, { 'Api-Key': 'bad' });
+    assert.equal(refused.status, 401);
+    assert.equal(refused.headers['www-authenticate'], 'ApiKey realm="ws"');
+    assert.match(refused.body, /"name"/);
+    assert.deepEqual(connected, []);
+    // A token in the query is never read: the upgrade is refused just the same.
+    assert.equal((await refusalOf(`${url}?api-key=good`, {})).status, 401);
     assert.equal(await outcomeOf(url, { 'Api-Key': 'good' }), 'open');
     assert.deepEqual(connected, ['u-1']);
   });

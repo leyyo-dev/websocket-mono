@@ -352,6 +352,23 @@ or the grace is over. A plug may give a `catalog` (`WsPlugCatalog`: the messages
 for the documents); the AsyncAPI document of `@leyyo/doc-asyncapi` reads it from `plugs` of the
 provider. A server without plugs works as before.
 
+### Credentials on the upgrade
+
+A client that can set headers (a service, a mobile app, a browser sending its cookie) may bring
+its credentials with the upgrade request. The security middleware of the `@OnConnect` handlers
+(`@Authenticate()` and the other middleware tagged `security`) then runs **before** the upgrade is
+accepted, on both providers (websocket-167): credentials that do not pass refuse the upgrade with
+the status of HTTP and its body, `401` with the `WWW-Authenticate` challenge, `403` for a
+permission, so the client learns of it as of any refused request, and no connection, connect
+handler or metric is made for it. When they pass, the upgrade is accepted and the connect handlers
+run on the connection as before (their security again, in the connection's context). Only the
+enrichers and the security checks run before the upgrade; the other checks, the interceptors and
+the handler run on the connection. A token in the query is never read.
+
+Authentication by the first message is not concerned: its `@OnConnect` handlers carry no security
+middleware (`@Public`), and its refusals stay closes (`WS_AUTH_CLOSE_CODE`), the only answer a
+browser can read of a WebSocket.
+
 ## Handlers without security
 
 Every `@OnMessage` handler says who may send its messages: a security middleware (a decorator of
@@ -488,6 +505,11 @@ handshakeOf({
 
 `handshakeOf` no longer takes a Node.js `IncomingMessage`: a provider that passed one passes its
 parts as above (both providers of this repository do).
+
+Before it accepts an upgrade, a provider calls `sessions.authorize(handshake)`: a `WsRefusal`
+(its status, headers and error body) refuses it, `undefined` lets it through. A provider on a
+Node.js socket answers a refusal with `refuseUpgrade(socket, refusal)`, which writes it as an
+HTTP/1.1 answer and closes the socket (websocket-167).
 
 ## Messages of the server
 

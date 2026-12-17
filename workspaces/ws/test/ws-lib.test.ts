@@ -92,6 +92,7 @@ test('[websocket-t195] shutdown abort cuts the upgraded transport while native c
     },
     '/shutdown',
     {
+      authorize: () => Promise.resolve(undefined),
       open: () => ({ receive: () => undefined, closed: () => undefined }),
     },
   );

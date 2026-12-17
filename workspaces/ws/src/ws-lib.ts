@@ -133,9 +133,27 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           return;
         }
-        this.native.handleUpgrade(request, socket, head, (client) => {
-          this._accept(client, request, sessions);
+        // Credentials that came with the upgrade are checked before it is accepted: a refusal is
+        // an HTTP answer (401 with its challenge), not a connection closed with 1008.
+        const handshake = handshakeOf({
+          url: request.url ?? '/',
+          headers: request.headers,
+          remoteAddress: request.socket.remoteAddress,
         });
+        void sessions.authorize(handshake).then(
+          (refusal) => {
+            if (refusal !== undefined) {
+              this.refuseUpgrade(socket, refusal);
+              return;
+            }
+            this.native.handleUpgrade(request, socket, head, (client) => {
+              this._accept(client, request, sessions);
+            });
+          },
+          () => {
+            socket.destroy();
+          },
+        );
       },
     });
     // On `backgroundWork` of `@leyyo/core`: it never keeps the process alive.

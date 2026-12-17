@@ -55,6 +55,7 @@ describe('upgrade source', () => {
     const handshakes: WsHandshake[] = [];
     const received: unknown[] = [];
     ws.start(source, '/edge/ws', {
+      authorize: () => Promise.resolve(undefined),
       open: (_socket, handshake): WsSession => {
         handshakes.push(handshake);
         return {

@@ -21,6 +21,7 @@ import {
   defineEndpoint,
   DeveloperError,
   defineHost,
+  errorHeaders,
   errorTexts,
   HandlerContext,
   type HandlerPlan,
@@ -78,6 +79,7 @@ import {
   type WsUpgradeSource,
   type WsRelayMessage,
   type WsSession,
+  type WsRefusal,
   type WsSessions,
   type WsSocket,
 } from './provider.ts';
@@ -823,6 +825,29 @@ class WsServerImpl implements WsServer {
       types: this._messages.size,
     });
     return ws;
+  }
+
+  async authorize(handshake: WsHandshake): Promise<WsRefusal | undefined> {
+    if (this._isClosing) {
+      // Refused by `open` with 1001; no security runs for a server that is going away.
+      return undefined;
+    }
+    for (const plan of this._connects) {
+      const refused = await plan.authorize((ctx) => {
+        ctx.setLocal(CALL_REQUEST, handshake);
+      });
+      if (refused !== undefined) {
+        if (refused.status >= 500) {
+          log.error('websocket upgrade security failed', refused.error);
+        }
+        return {
+          status: refused.status,
+          headers: errorHeaders.of(refused.error) ?? {},
+          body: refused.body,
+        };
+      }
+    }
+    return undefined;
   }
 
   open(socket: WsSocket, handshake: WsHandshake): WsSession {
