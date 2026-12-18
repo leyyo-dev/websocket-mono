@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.49 (2026-12-18)
+
+websocket: notification channel for entity notifications (entity-970)
+
 ## 2.0.48 (2026-12-17)
 
 Refuse the upgrade with 401 when credentials do not pass

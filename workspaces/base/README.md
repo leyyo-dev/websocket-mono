@@ -511,6 +511,47 @@ Before it accepts an upgrade, a provider calls `sessions.authorize(handshake)`: 
 Node.js socket answers a refusal with `refuseUpgrade(socket, refusal)`, which writes it as an
 HTTP/1.1 answer and closes the socket (websocket-167).
 
+## Notifications of the records
+
+`@leyyo/websocket/notification` sends the notifications of `@leyyo/entity` (an optional peer,
+entity-23) to the recipient's open sockets: `WsNotificationChannel` is a `NotificationChannel`
+that the application adds to `notifier`. A delivery goes to the room of its recipient through
+`wsServer.toRoom`, so the relay carries it to every pod.
+
+```ts
+import { notifier } from '@leyyo/entity';
+import { WsNotificationChannel } from '@leyyo/websocket/notification';
+
+notifier.use(new WsNotificationChannel()); // `websocket`, to the room `users.<recipient id>`
+// in a hook: ctx.notify({ id: customer.id }, new OrderShipped(order)), with 'websocket' in its channels
+```
+
+```jsonc
+// server → every socket in the room users.<id>
+{
+  "type": "notification",
+  "data": {
+    "id": "…",
+    "notification": "velo.shop.OrderShipped",
+    "content": { "text": "Order o-7 shipped" },
+    "entity": "velo.shop.Order",
+    "createdAt": "…",
+  },
+}
+```
+
+| Option   | Default                 | What it does                                                        |
+| -------- | ----------------------- | ------------------------------------------------------------------- |
+| `name`   | `websocket`             | the channel's name, which notifications and recipients choose it by |
+| `type`   | `notification`          | the message type the client gets                                    |
+| `roomOf` | `users.${recipient.id}` | the room the recipient's connections join (`@OnAuthenticate` above) |
+
+- `content` is what the notification renders for the channel (`render('websocket', recipient)`).
+- The id is the delivery's: the outbox hands a delivery over at least once, so a client drops one
+  it saw (websocket-t207).
+- A recipient with no open socket gets nothing, and the send passes (websocket-t209): a socket
+  keeps nothing; the inbox channel of `@leyyo/entity` keeps what must not be missed.
+
 ## Messages of the server
 
 `error`, `ping`, `pong` and `auth` belong to the server; no `@OnMessage` takes them. Next to the

@@ -660,6 +660,33 @@ wsServer.types; // ['orders.create']: the other socket of the file is not mounte
 
 **websocket-u182** websocket-t181
 
+## Notifications of the records on the user's open sockets (2026-12-18)
+
+**Situation.** An order is shipped and the customer, who has the shop open in two tabs, should see
+it at once. The record hook of the order sends an `OrderShipped` notification of `@leyyo/entity`
+through the outbox; something has to put each delivery for the socket channel on the customer's
+connections, whichever pod holds them.
+
+**In NestJS.** The gateway's server is injected into a notification service written by hand, which
+emits to a room per user; across pods it needs the Redis adapter, and the link to the commit of
+the record is the application's own.
+
+**What Leyyo offers.** `WsNotificationChannel` of `@leyyo/websocket/notification` is the
+`websocket` channel of `notifier`: `notifier.use(new WsNotificationChannel())`. A delivery goes to
+the room of its recipient (`users.<id>`, the room the `@OnAuthenticate` handler joins; `roomOf`
+for another) through `wsServer.toRoom`, so the relay carries it to every pod. The client gets a
+`notification` message with the delivery's id, the notification's name and what it renders for
+the channel. `@leyyo/entity` is an optional peer.
+
+**What it brings.**
+
+- Every open socket of the user gets it, on any pod; the same id lets a client drop a delivery the
+  outbox handed over twice.
+- A user with no open socket gets nothing and nothing waits: the inbox channel keeps what must not
+  be missed.
+
+**websocket-u211** websocket-t207, websocket-t208, websocket-t209
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story
