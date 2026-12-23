@@ -795,7 +795,7 @@ class WsServerImpl implements WsServer {
       }
     };
     const target: WsUpgradeSource = http;
-    const source: WsUpgradeSource = {
+    const source: { -readonly [K in keyof WsUpgradeSource]: WsUpgradeSource[K] } = {
       addUpgrade: (upgrade) => {
         const remove = target.addUpgrade({
           ...upgrade,
@@ -812,6 +812,26 @@ class WsServerImpl implements WsServer {
         }
       },
     };
+    const addRawPath = target.addRawPath?.bind(target);
+    if (addRawPath !== undefined) {
+      source.addRawPath = (raw) => {
+        const remove = addRawPath({
+          ...raw,
+          handle: (request, response) => {
+            if (accepting && !this._isClosing) {
+              return raw.handle(request, response);
+            }
+            // As a server that is going away answers: the client tries another pod.
+            response.writeHead(503, { Connection: 'close', 'Content-Length': '0' });
+            response.end();
+            return undefined;
+          },
+        });
+        if (typeof remove === 'function') {
+          registrations.push(remove as () => void);
+        }
+      };
+    }
     try {
       ws.start(source, this._path, this);
       accepting = true;

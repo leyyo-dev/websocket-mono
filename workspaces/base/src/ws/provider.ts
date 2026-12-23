@@ -1,4 +1,4 @@
-import { STATUS_CODES } from 'node:http';
+import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { PublicError } from '@leyyo/core';
@@ -264,6 +264,24 @@ export interface WsUpgradeSource {
    * function); a source that returns nothing (`void`) still fits, and its path is never removed.
    */
   addUpgrade(upgrade: HttpUpgrade): unknown;
+  /**
+   * Hands the plain HTTP requests of a path prefix to the handler, for a transport that runs
+   * without an upgrade (the long polling of Socket.IO); the disposer as for `addUpgrade`. A
+   * source that cannot (a fetch runtime, an older `@leyyo/server`) leaves it out, and a provider
+   * that needs it refuses to start there.
+   */
+  addRawPath?(raw: WsRawPath): unknown;
+}
+
+/**
+ * The plain HTTP requests of a path prefix (the path itself and everything below it), as
+ * `node:http` made them: `HttpRawPath` of `@leyyo/server` (`HttpServerProvider.addRawPath`).
+ */
+export interface WsRawPath {
+  /** The full path prefix, context path included: `/orders-api/ws`. */
+  readonly path: string;
+  /** Answers a request; the handler writes the whole answer. */
+  handle(request: IncomingMessage, response: ServerResponse): void | Promise<void>;
 }
 
 /**

@@ -84,6 +84,7 @@ describe('slow clients', () => {
     const raw = { writableLength: 0 };
     const socket = {
       request: { headers: {}, url: '/ws', socket: raw },
+      conn: { transport: { name: 'websocket' }, on: () => undefined },
       handshake: { query: {} },
       emit: (type: string) => {
         emitted.push(type);

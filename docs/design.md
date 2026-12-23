@@ -10,7 +10,7 @@ package and its providers. Decided on 2026-11-06.
 | `workspaces/base`     | `@leyyo/websocket`          | the `ws` area, the handlers, the server                |
 | `workspaces/testing`  | `@leyyo/websocket-testing`  | `wsSuite`, `wsAuthSuite`, on Vitest (a dev dependency) |
 | `workspaces/ws`       | `@leyyo/websocket-ws`       | `WsLibProvider` on the `ws` library                    |
-| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket transport)  |
+| `workspaces/socketio` | `@leyyo/websocket-socketio` | `SocketIoProvider` on Socket.IO (websocket, polling)   |
 | `workspaces/pubsub`   | `@leyyo/websocket-pubsub`   | `pubsubRelay`, broadcasts across pods (a plug)         |
 | `workspaces/live`     | `@leyyo/websocket-live`     | `wsLive`, calls up and events down (a plug)            |
 | `workspaces/types`    | `@leyyo/websocket-types`    | contract and Live types for front ends, no runtime     |
@@ -32,7 +32,8 @@ port, through the HTTP upgrade.
   is answered with 404 and closed. Function platforms (AWS, Azure, GCP) and the memory provider
   do not support it, so a `ws` provider on them fails at start (prv.2.7).
 - The `ws` provider never touches the HTTP provider's `native`.
-- `WsProvider.start(upgrades, fullPath, sessions)` takes a `WsUpgradeSource` (`addUpgrade` only),
+- `WsProvider.start(upgrades, fullPath, sessions)` takes a `WsUpgradeSource` (`addUpgrade`, and
+  an optional `addRawPath` for the plain requests of a path prefix, 2026-12-23),
   not the `HttpServerProvider`: the server passes the `http-server` provider, which fits, and a
   host of another runtime or a test passes a source of its own. The handshake is read by
   `handshakeOf` from a `WsUpgradeRequest` (`url`, `headers`, `remoteAddress`), the parts both
@@ -78,8 +79,12 @@ ignored.
 
 Options of the library that Leyyo owns are overridden, with a warning at start: `ws`'s
 `server`, `port`, `host`, `noServer`, `path`, `maxPayload`, `clientTracking`; Socket.IO's `path`,
-`transports` (websocket only), `maxHttpBufferSize`, `cors`, `pingInterval`, `allowRequest`,
-`serveClient`.
+`maxHttpBufferSize`, `cors`, `pingInterval`, `allowRequest`, `serveClient`. Socket.IO's
+`transports` is the application's: websocket alone by default, long polling when it names
+`polling` (opt-in, as several pods then need sticky sessions). The plain requests of the ws path
+come through `WsUpgradeSource.addRawPath` (`HttpServerProvider.addRawPath` of `@leyyo/server`),
+behind the origin check (every request), the security of the connect handlers (the request that
+opens the connection) and the limits of the upgrade (websocket-3, 2026-12-23).
 
 ## Messages
 

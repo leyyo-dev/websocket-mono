@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.24 (2026-12-23)
+
+websocket-socketio: long polling as an opt-in transport, through the raw path of the HTTP server (websocket-3)
+
 ## 2.0.23 (2026-12-17)
 
 Refuse the upgrade with 401 when credentials do not pass

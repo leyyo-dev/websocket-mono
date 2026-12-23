@@ -489,6 +489,11 @@ provider:
   `HttpUpgrade` of `@leyyo/server`, today the Node.js variant: `handle(request, socket, head)`).
   The server passes the `http-server` provider, which fits; a test or a host of its own passes
   any other source, a bare `node:http` server that hands its `upgrade` events on included.
+  A source may also have `addRawPath({ path, handle })`, which hands on the plain requests of a
+  path prefix (`handle(request, response)`, a `WsRawPath`; `HttpServerProvider.addRawPath` of
+  `@leyyo/server`) for a transport without an upgrade (the long polling of
+  `@leyyo/websocket-socketio`); a source without it still fits, and a provider that needs it
+  refuses to start there. The server answers such a request 503 while it closes.
 - `handshakeOf(request)` builds the `WsHandshake` of a connection from a `WsUpgradeRequest`:
   `url` (a path and query, `/orders-api/ws?room=a`, or a whole URL as a fetch `Request` gives it),
   `headers` (names in any case, read in lower case; a header given several times as a list,

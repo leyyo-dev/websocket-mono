@@ -60,12 +60,12 @@ SocketIoProvider.create().socketIo({ pingTimeout: 20_000 }).ws({ path: '/ws' }).
 
 - Switching the library is one line of setup; handlers, rooms and errors stay.
 - The Leyyo options (`.ws(...)`) have one type for both providers.
-- Options of the library that Leyyo owns (`maxPayload`, `path`, `cors`, `transports`, ...) are
+- Options of the library that Leyyo owns (`maxPayload`, `path`, `cors`, ...) are
   overridden with a warning at start, so the two never disagree silently.
 
 **Why it is shaped this way.** The library's own options keep their own method (`.wsLib(...)`,
 `.socketIo(...)`), because `.ws(...)` is the area's method. Socket.IO runs on its websocket
-transport only; long polling is planned (below).
+transport unless long polling is asked for (below).
 
 **websocket-u16**
 
@@ -365,17 +365,84 @@ be built and tried on.
 
 **websocket-u26**
 
-## Socket.IO long polling (planned, todo [3])
+## Socket.IO long polling (2026-12-23)
 
 **Situation.** Some corporate proxies block WebSocket upgrades; Socket.IO falls back to long
-polling there.
+polling there: plain GET and POST requests on the same path.
 
-**In NestJS.** platform-socket.io supports long polling, as Socket.IO does.
+**In NestJS.** platform-socket.io supports long polling, as Socket.IO does: Engine.IO puts itself
+in front of the HTTP server's listeners. Guards do not run for the handshake (a refusal is a
+disconnect after the connection opened), and the origin is the `cors` option of the gateway, apart
+from the CORS of the HTTP application.
 
-**What Leyyo plans.** Long polling for `SocketIoProvider`, which needs the HTTP provider to hand on
-the raw requests of the path too. Today only the websocket transport runs. Not available yet.
+**What Leyyo offers.** Long polling for `SocketIoProvider` when the setup names it; the websocket
+transport alone stays the default.
 
-**websocket-u27**
+```ts
+SocketIoProvider.create()
+  .socketIo({ transports: ['polling', 'websocket'] })
+  .ws({ path: '/ws', allowedOrigins: ['https://app.example.com'] })
+  .attach();
+```
+
+**What it brings.**
+
+- The same handlers, rooms and answers; a connection that began on polling upgrades to websocket
+  when the proxy lets it.
+- It fails at start, with the reason, on an HTTP server that cannot hand plain requests on (a
+  function platform), never at the first client.
+
+**Why it is shaped this way.** Opt-in, because polling needs what the websocket transport does
+not: the requests of one connection must reach the same pod, so several pods need sticky sessions
+at the load balancer.
+
+**websocket-u27** websocket-t212, websocket-t215, websocket-t218, websocket-t219
+
+## Long polling behind the same door as the upgrade (2026-12-23)
+
+**Situation.** A service checks who may connect: browsers of its own front end only, with a
+token, and no client may flood it. A second way in (plain HTTP requests instead of an upgrade)
+must not be a way around any of it.
+
+**In NestJS.** The polling requests are Engine.IO's own: its `cors` and `allowRequest` options,
+set apart from the gateway's guards and from what the upgrade is checked with.
+
+**What Leyyo offers.** Every polling request passes the origin check of the upgrade
+(`allowedOrigins`, else the same origin), also one that carries the session id of an open
+connection; the request that opens a connection runs the security of the `@OnConnect` handlers
+and a refusal is its HTTP answer (401 with its challenge), as for an upgrade; `maxPayloadBytes`
+bounds a posted body (413), and the messages no poll has taken count against `maxBufferedBytes`.
+A browser of an allowed origin gets the CORS headers it needs, from the same list.
+
+**What it does not bring.** An authorization per poll: the session id is the secret of an open
+connection, as on Socket.IO everywhere; the expiry of a token closes the connection as on the
+websocket transport.
+
+**websocket-u220** websocket-t213, websocket-t214, websocket-t216, websocket-t217
+
+## A transport without an upgrade on an upgrade source of its own (2026-12-23)
+
+**Situation.** A provider written by a team (or a test on a bare `node:http` server) serves a
+library that also speaks plain HTTP, as Socket.IO's long polling does.
+
+**In NestJS.** A custom adapter gets the platform's HTTP server and attaches whatever listeners
+its library wants.
+
+**What Leyyo offers.** `WsUpgradeSource` has an optional `addRawPath({ path, handle })` beside
+`addUpgrade`: the plain requests of a path prefix, as `node:http` made them. The `http-server`
+provider has it on `node:http` (`HttpServerProvider.addRawPath` of `@leyyo/server`); the ws server
+wraps it as it wraps the upgrades, so a request that comes while the server closes is answered 503
+and the registration is removed with the server. A source without it still fits, and a provider
+that needs it says so at start.
+
+```ts
+const source: WsUpgradeSource = {
+  addUpgrade: (upgrade) => upgrades.push(upgrade),
+  addRawPath: (raw) => raws.push(raw), // raw.handle(request, response)
+};
+```
+
+**websocket-u221** websocket-t212, websocket-t218
 
 ## Calling the routes through the socket (2026-11-26)
 

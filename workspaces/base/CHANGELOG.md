@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.50 (2026-12-23)
+
+websocket-socketio: long polling as an opt-in transport, through the raw path of the HTTP server (websocket-3)
+
 ## 2.0.49 (2026-12-18)
 
 websocket: notification channel for entity notifications (entity-970)

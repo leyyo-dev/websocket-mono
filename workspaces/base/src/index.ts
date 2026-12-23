@@ -37,6 +37,7 @@ export {
   type WsSessions,
   type WsSetupOptions,
   type WsSocket,
+  type WsRawPath,
   type WsUpgradeRequest,
   type WsUpgradeSource,
 } from './ws/provider.ts';
