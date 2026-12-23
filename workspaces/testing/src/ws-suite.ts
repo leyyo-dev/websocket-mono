@@ -618,6 +618,20 @@ export function wsAuthSuite(
       assert.equal(await closed, refused.hasCloseCodes ? 1008 : undefined);
     });
 
+    test(`[websocket-t239] a message sent right behind the auth, before its answer, is not refused: it waits for the auth and runs once the token passed`, async () => {
+      const client = await open('gul');
+      // Both frames leave before any answer comes, as a client does that sends at open.
+      const [signed, order] = await Promise.all([
+        client.request('auth', { authorization: 'Bearer good' }),
+        client.request('orders.one', { orderId: 7 }),
+      ]);
+      testMatch.same(signed, { data: true });
+      testMatch.same(order, { data: { id: 7, user: 'gul' } });
+      // A refused token behind which messages wait is not run here: on a real socket the second
+      // frame may come after the close (websocket-t235 covers it on the server).
+      client.close();
+    });
+
     test(`[websocket-t48] no send, broadcast or room message reaches a connection before it authenticated`, async () => {
       const client = await open('bob');
       const all = client.next('all');

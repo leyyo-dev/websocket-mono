@@ -145,6 +145,8 @@ export interface WsOptions {
    * Whether a connection must authenticate before anything else: until an `auth` message passed
    * the `@OnAuthenticate` handlers, every other message but `ping` is answered with
    * `UnauthenticatedConnectionError` (401) and no send, broadcast or room message reaches it.
+   * A message that comes while an `auth` is being verified waits for it instead
+   * (`maxAuthWaitMessages`).
    * `WS_IS_AUTH_REQUIRED`, off by default; this option wins over it.
    */
   readonly isAuthRequired?: boolean;
@@ -170,6 +172,20 @@ export interface WsOptions {
    * beyond it closes the connection (1008, policy violation).
    */
   readonly maxMessagesInFlight?: number;
+  /**
+   * The messages of one connection that may wait for its pending `auth` (they came behind it,
+   * before its answer); 16 by default, `0` lets none wait. A message beyond it is answered at once
+   * with `AuthWaitFullError` (429) and not kept. A waiting message counts as running
+   * (`maxMessagesInFlight`), so keep it below that.
+   */
+  readonly maxAuthWaitMessages?: number;
+  /**
+   * The bytes of data (as JSON; a text or binary value by its length) the messages of one
+   * connection that wait for its pending `auth` may hold together; `maxPayloadBytes` by default
+   * (one message of the largest size), `0` lets none with data wait. A message that would pass it
+   * is answered at once with `AuthWaitFullError` (429) and not kept.
+   */
+  readonly maxAuthWaitBytes?: number;
   /**
    * The messages one connection may send in a window of time, a fixed window counted from its
    * first message (`{ limit: 100, windowMs: 10_000 }`); none by default. A message beyond it closes
@@ -337,6 +353,10 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   readonly isBaggageTrusted: boolean | undefined;
   /** The messages of one connection whose handlers run at the same time. */
   readonly maxMessagesInFlight: number;
+  /** The messages of one connection that may wait for its pending `auth`. */
+  readonly maxAuthWaitMessages: number;
+  /** The bytes of data those waiting messages may hold together. */
+  readonly maxAuthWaitBytes: number;
   /** The messages one connection may send in a window of time; `undefined` for no limit. */
   readonly messageRate: WsMessageRate | undefined;
   /** The bytes one connection may have waiting to go out. */
@@ -353,7 +373,7 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   /**
    * Takes the technology, the name and the options every WebSocket server shares.
    * @throws {DeveloperError} `leyyo.websocket.invalid-path`, `leyyo.websocket.invalid-auth-timeout`,
-   * `leyyo.websocket.invalid-auth-close-code`.
+   * `leyyo.websocket.invalid-auth-close-code`, `leyyo.websocket.invalid-auth-wait`.
    */
   protected constructor(tech: string, name: string | undefined, options: WsOptions = {}) {
     super(tech, name);
@@ -406,6 +426,16 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.plugs = [...(options.plugs ?? [])];
     this.isBaggageTrusted = options.isBaggageTrusted;
     this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
+    this.maxAuthWaitMessages = this._authWaitOf(
+      'maxAuthWaitMessages',
+      options.maxAuthWaitMessages,
+      16,
+    );
+    this.maxAuthWaitBytes = this._authWaitOf(
+      'maxAuthWaitBytes',
+      options.maxAuthWaitBytes,
+      this.maxPayloadBytes,
+    );
     this.messageRate = this._rateOf(options.messageRate);
     this.maxBufferedBytes = options.maxBufferedBytes ?? 4_194_304;
     this.closeTimeoutMs = options.closeTimeoutMs ?? 5_000;
@@ -469,6 +499,29 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       );
     }
     return { limit: rate.limit, windowMs: rate.windowMs };
+  }
+
+  /**
+   * A bound of the messages that wait for a pending `auth`, checked; `fallback` without one.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-auth-wait`.
+   */
+  private _authWaitOf(option: string, value: number | undefined, fallback: number): number {
+    if (value === undefined) {
+      return fallback;
+    }
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new DeveloperError(
+        'leyyo.websocket.invalid-auth-wait',
+        `${option} is a whole number, 0 or more, not ${String(value)}`,
+        {
+          option,
+          value,
+          hint: 'Messages that come behind an auth message wait for its answer, up to maxAuthWaitMessages messages and maxAuthWaitBytes bytes per connection; 0 lets none wait.',
+          fix: 'Give whole numbers: WsLibProvider.create().ws({ maxAuthWaitMessages: 16, maxAuthWaitBytes: 65_536 }).attach(), or leave them out for 16 messages and maxPayloadBytes.',
+        },
+      );
+    }
+    return value;
   }
 
   protected isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {

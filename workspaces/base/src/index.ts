@@ -8,6 +8,7 @@ export { wsCall, type WsCallFields } from './ws/ws-call.ctx.ts';
 export { InvalidCredentialsMessageError } from './ws/errors/invalid-credentials-message.error.ts';
 export { InvalidMessageError } from './ws/errors/invalid-message.error.ts';
 export { MessageNotFoundError } from './ws/errors/message-not-found.error.ts';
+export { AuthWaitFullError } from './ws/errors/auth-wait-full.error.ts';
 export { UnauthenticatedConnectionError } from './ws/errors/unauthenticated-connection.error.ts';
 export { WsRelayUnavailableError } from './ws/errors/ws-relay-unavailable.error.ts';
 export { WsServerUnavailableError } from './ws/errors/ws-server-unavailable.error.ts';

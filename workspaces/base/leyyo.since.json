@@ -1,4 +1,5 @@
 {
+  "leyyo.websocket.AuthWaitFullError": "2.0.0",
   "leyyo.websocket.InvalidCredentialsMessageError": "2.0.0",
   "leyyo.websocket.InvalidMessageError": "2.0.0",
   "leyyo.websocket.MessageNotFoundError": "2.0.0",

@@ -150,6 +150,10 @@ WsLibProvider.create().ws({ path: '/ws', isAuthRequired: true, authTimeoutMs: 5_
   handler, and no broadcast or room message reaches it.
 - A new `auth` before the token expires refreshes the credentials; `isAuthenticated` tells a first
   sign-in from a refresh.
+- A client sends `auth` and its first messages in one go: what comes while the `auth` is verified
+  waits for it and runs in arrival order once it passed (refused with 401 when it did not), at
+  most `maxAuthWaitMessages` (16) messages and `maxAuthWaitBytes` per connection; one more is
+  answered with `AuthWaitFullError` (429). Added 2026-12-23; it has no use case id of its own yet.
 - Only the headers of `credentialHeaders` (default `authorization`) are taken from the message.
 
 **Why it is shaped this way.** The base package does not depend on `@leyyo/security`; the
@@ -262,6 +266,7 @@ WsLibProvider.create()
     path: '/ws',
     maxPayloadBytes: 1_048_576, // larger: closed with 1009
     maxMessagesInFlight: 32, // one more: closed with 1008
+    maxAuthWaitMessages: 16, // one more behind a pending auth: answered with 429, not kept
     maxBufferedBytes: 4_194_304, // more waiting to go out: closed with 1013
     allowedOrigins: ['https://app.velo.example'], // default: same origin only
     pingIntervalMs: 30_000,

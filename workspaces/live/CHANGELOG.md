@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.16 (2026-12-23)
+
+messages behind a pending auth wait for it, in order and bounded, instead of being refused
+
 ## 2.0.15 (2026-12-23)
 
 declare the lifecycle events this package reads (prd.11)

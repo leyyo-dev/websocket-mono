@@ -10,6 +10,7 @@ import {
   AUTH_CLAIMS,
   builtin,
   CALL_REQUEST,
+  type BaseError,
   callEndpointTool,
   type CallEndpointInput,
   type CallRequest,
@@ -62,6 +63,7 @@ import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
 import { wsCall } from './ws-call.ctx.ts';
 import { InvalidCredentialsMessageError } from './errors/invalid-credentials-message.error.ts';
 import { MessageNotFoundError } from './errors/message-not-found.error.ts';
+import { AuthWaitFullError } from './errors/auth-wait-full.error.ts';
 import { UnauthenticatedConnectionError } from './errors/unauthenticated-connection.error.ts';
 import { WsRelayUnavailableError } from './errors/ws-relay-unavailable.error.ts';
 import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.ts';
@@ -329,6 +331,23 @@ class Rooms<C> {
   }
 }
 
+/** What settles a message that waited for a pending `auth`. */
+type AuthWaitOutcome = 'go' | 'refuse' | 'drop';
+
+/**
+ * The messages of a connection that came while its `auth` was being verified, in arrival order,
+ * and the `auth` messages still running. It exists only from the first `auth` of a connection
+ * that has not authenticated until that settles (or the connection closes).
+ */
+interface AuthWait {
+  /** The `auth` messages whose handlers run now. */
+  pending: number;
+  /** The bytes of data the waiting messages hold together. */
+  bytes: number;
+  /** Settles a waiting message, each in the context of its own message. */
+  readonly waiters: ((outcome: AuthWaitOutcome) => void)[];
+}
+
 /** A connection with what the server keeps of it. */
 class Connection implements WsConnection {
   readonly rooms = new Set<string>();
@@ -340,6 +359,11 @@ class Connection implements WsConnection {
   isClosed = false;
   /** Whether an `auth` message passed the `@OnAuthenticate` handlers. */
   isAuthenticated = false;
+  /**
+   * The messages that wait for its pending `auth`; `undefined` (nothing kept, nothing checked
+   * beyond this one field) on a connection that authenticated or has no `auth` running.
+   */
+  authWait: AuthWait | undefined;
   /** Closes it when it has not authenticated in time (`authTimeoutMs`). */
   authTimer: NodeJS.Timeout | undefined;
   /** Closes it when its credentials expire (`exp` of their claims). */
@@ -516,6 +540,10 @@ class WsServerImpl implements WsServer {
   private _isAuthRequired = false;
   /** How long a connection has to authenticate; `0` without end (`authTimeoutMs`). */
   private _authTimeoutMs = 0;
+  /** The messages of one connection that may wait for its pending `auth` (`maxAuthWaitMessages`). */
+  private _maxAuthWaitMessages = 16;
+  /** The bytes of data they may hold together (`maxAuthWaitBytes`). */
+  private _maxAuthWaitBytes = 1_048_576;
   private _connections = new Map<string, Connection>();
   private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
@@ -751,6 +779,8 @@ class WsServerImpl implements WsServer {
     }
     this._isAuthRequired = ws.isAuthRequired;
     this._authTimeoutMs = ws.authTimeoutMs;
+    this._maxAuthWaitMessages = ws.maxAuthWaitMessages;
+    this._maxAuthWaitBytes = ws.maxAuthWaitBytes;
     if ((this._isAuthRequired || this._authTimeoutMs > 0) && this._authenticates.length === 0) {
       throw setupError(
         'leyyo.websocket.no-authenticate',
@@ -913,6 +943,8 @@ class WsServerImpl implements WsServer {
       if (this._authTimeoutMs > 0) {
         connection.authTimer = setTimeout(() => {
           if (!connection.isAuthenticated && !connection.isClosed) {
+            // The messages that waited for a pending auth get their refusal before the close.
+            this._releaseAuthWait(connection, 'refuse');
             connection.close(this._authCloseCode, 'authentication timeout');
           }
         }, this._authTimeoutMs);
@@ -966,6 +998,8 @@ class WsServerImpl implements WsServer {
       closed: () => {
         connection.isClosed = true;
         connection.isReady = false;
+        // Nothing of a closed connection is kept: its waiting messages end without an answer.
+        this._releaseAuthWait(connection, 'drop');
         clearTimeout(connection.authTimer);
         clearTimeout(connection.expiryTimer);
         if (this._connections.delete(connection.id)) {
@@ -1176,6 +1210,8 @@ class WsServerImpl implements WsServer {
     this._disconnects = [];
     this._isAuthRequired = false;
     this._authTimeoutMs = 0;
+    this._maxAuthWaitMessages = 16;
+    this._maxAuthWaitBytes = 1_048_576;
     this._connections = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
@@ -1570,6 +1606,17 @@ class WsServerImpl implements WsServer {
       }
       return;
     }
+    if (message.type === 'auth' && this._authenticates.length > 0) {
+      await this._receiveAuth(connection, message);
+      return;
+    }
+    if (
+      connection.authWait !== undefined &&
+      !(await this._awaitAuth(connection, connection.authWait, message))
+    ) {
+      // Refused (the auth was rejected or timed out, or too much waits) or the connection closed.
+      return;
+    }
     const plug = this._plugTypes.get(message.type);
     if (plug !== undefined) {
       // A plug's own type: the plug decides, also for a connection that has not authenticated.
@@ -1589,15 +1636,10 @@ class WsServerImpl implements WsServer {
     let answer: WsAnswer;
     // The language of the answer, read where its texts were written.
     let read = readLanguage;
-    let isAuthRejected = false;
-    if (message.type === 'auth' && this._authenticates.length > 0) {
-      const auth = await this._auth(connection, message.data);
-      answer = auth.answer;
-      isAuthRejected = auth.isRejected;
-    } else if (this._isAuthRequired && !connection.isAuthenticated) {
+    if (this._isAuthRequired && !connection.isAuthenticated) {
       // Before the connection authenticated: no handler, and no word of which types have one.
-      const result = toErrorResult(new UnauthenticatedConnectionError(), asl.correlationId);
-      answer = answerOf(result, read(), message.type);
+      this._refuse(connection, message, new UnauthenticatedConnectionError());
+      return;
     } else if (mounted === undefined) {
       const [result, language] = await this._notFound(connection, message.type);
       answer = answerOf(result, language, message.type);
@@ -1639,10 +1681,116 @@ class WsServerImpl implements WsServer {
       }
     }
     this._answer(connection, message, answer);
-    if (isAuthRejected && !connection.isClosed) {
+  }
+
+  /** Answers a message with an error of the server itself, in the context of the message. */
+  private _refuse(connection: Connection, message: WsInbound, error: BaseError): void {
+    const result = toErrorResult(error, asl.correlationId);
+    this._answer(connection, message, answerOf(result, readLanguage(), message.type));
+  }
+
+  /**
+   * Runs an `auth` message and answers it. While it runs on a connection that has not
+   * authenticated, the messages that come behind it wait (`_awaitAuth`); they are settled after
+   * its answer was sent, in arrival order: they go on when the connection authenticated (or, the
+   * credentials message being of a wrong shape, as they would have without the wait), and are
+   * refused before the close when a handler rejected the credentials. With several `auth`
+   * messages running at once, each runs as it always did; the waiting ends with the first that
+   * authenticates the connection or is rejected, else with the last one.
+   */
+  private async _receiveAuth(connection: Connection, message: WsInbound): Promise<void> {
+    let wait: AuthWait | undefined;
+    if (!connection.isAuthenticated && !connection.isClosed) {
+      wait = connection.authWait ??= { pending: 0, bytes: 0, waiters: [] };
+      wait.pending += 1;
+    }
+    let isRejected = false;
+    try {
+      const auth = await this._auth(connection, message.data);
+      isRejected = auth.isRejected;
+      this._answer(connection, message, auth.answer);
+    } finally {
+      if (wait !== undefined) {
+        wait.pending -= 1;
+        // Not its own any more when a close, the deadline or another auth settled it meanwhile.
+        if (connection.authWait === wait) {
+          if (isRejected) {
+            this._releaseAuthWait(connection, 'refuse');
+          } else if (connection.isAuthenticated || wait.pending === 0) {
+            this._releaseAuthWait(connection, 'go');
+          }
+        }
+      }
+    }
+    if (isRejected && !connection.isClosed) {
       // A refused handler may have written a part of the new identity into the connection's
       // context; the connection never goes on with it (finding 12b-38 of the review of 2026-11-30).
       connection.close(this._authCloseCode, 'authentication rejected');
+    }
+  }
+
+  /**
+   * Keeps a message that came while an `auth` of its connection runs, until that settles: `true`
+   * when the message goes on, `false` when it was answered here or its connection closed. A
+   * message beyond `maxAuthWaitMessages` or `maxAuthWaitBytes` is refused at once
+   * (`AuthWaitFullError`) and not kept.
+   */
+  private _awaitAuth(connection: Connection, wait: AuthWait, message: WsInbound): Promise<boolean> {
+    const bytes = this._bytesOf(message.data);
+    const bound =
+      wait.waiters.length >= this._maxAuthWaitMessages
+        ? 'messages'
+        : wait.bytes + bytes > this._maxAuthWaitBytes
+          ? 'bytes'
+          : undefined;
+    if (bound !== undefined) {
+      this._refuse(connection, message, new AuthWaitFullError({ bound }));
+      return Promise.resolve(false);
+    }
+    wait.bytes += bytes;
+    return new Promise<boolean>((resolve) => {
+      // Bound to the message's own context: a refusal is written there (its correlation id).
+      wait.waiters.push(
+        asl.bind((outcome: AuthWaitOutcome) => {
+          if (outcome === 'refuse') {
+            this._refuse(connection, message, new UnauthenticatedConnectionError());
+          }
+          resolve(outcome === 'go');
+        }),
+      );
+    });
+  }
+
+  /** Settles the messages that wait for the connection's `auth`, in arrival order; keeps none. */
+  private _releaseAuthWait(connection: Connection, outcome: AuthWaitOutcome): void {
+    const wait = connection.authWait;
+    if (wait === undefined) {
+      return;
+    }
+    connection.authWait = undefined;
+    for (const settle of wait.waiters) {
+      settle(outcome);
+    }
+  }
+
+  /** The bytes a waiting message's data holds: its length as text or binary, else as JSON. */
+  private _bytesOf(data: unknown): number {
+    if (data === undefined || data === null) {
+      return 0;
+    }
+    if (typeof data === 'string') {
+      return Buffer.byteLength(data);
+    }
+    if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+      return data.byteLength;
+    }
+    try {
+      // `undefined` for a value JSON leaves out (a function, a symbol).
+      const text = JSON.stringify(data) as string | undefined;
+      return text === undefined ? 0 : Buffer.byteLength(text);
+    } catch {
+      // Data no JSON can carry (a cycle): never from the wire; it takes the whole room.
+      return Number.MAX_SAFE_INTEGER;
     }
   }
 

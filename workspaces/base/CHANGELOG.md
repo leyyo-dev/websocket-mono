@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.53 (2026-12-23)
+
+messages behind a pending auth wait for it, in order and bounded, instead of being refused
+
 ## 2.0.52 (2026-12-23)
 
 a hub attached late reads the endpoints again from the package's own registry (prd.11)

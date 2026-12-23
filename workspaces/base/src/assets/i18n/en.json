@@ -1,5 +1,6 @@
 {
   "leyyo.websocket.error": {
+    "AuthWaitFullError": "Too much is waiting for the authentication of the connection ({{bound}})",
     "InvalidCredentialsMessageError": "The credentials cannot be taken",
     "InvalidMessageError": "The message cannot be read",
     "MessageNotFoundError": "No handler for the message {{type}}",

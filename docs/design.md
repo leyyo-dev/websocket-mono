@@ -55,23 +55,25 @@ The `ws` library's method is `.wsLib(...)`, because `.ws(...)` is the area's met
 
 Leyyo options (`.ws(...)`), the same type for every provider:
 
-| Option                | Default         | Meaning                                                                                                                                                                                               |
-| --------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`                | `/ws`           | below the HTTP server's context path: `/orders-api/ws`                                                                                                                                                |
-| `maxPayloadBytes`     | 1 MB            | a larger message closes the connection (1009)                                                                                                                                                         |
-| `allowedOrigins`      | same origin     | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way)                               |
-| `pingIntervalMs`      | 30 000          | heartbeat; a connection that misses one is closed                                                                                                                                                     |
-| `isBaggageTrusted`    | unset           | whether the upgrade's W3C `baggage` header sets context fields of the connection; unset, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default); the trace context is read either way |
-| `maxMessagesInFlight` | 32              | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                                                          |
-| `messageRate`         | none            | messages of one connection in a fixed window (`{ limit, windowMs }`); one more closes the connection (1008)                                                                                           |
-| `maxBufferedBytes`    | 4 MB            | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                                                 |
-| `closeTimeoutMs`      | 5 000           | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                                                |
-| `credentialHeaders`   | `authorization` | the headers an `auth` message may set                                                                                                                                                                 |
-| `isAuthRequired`      | off             | until the connection authenticated, every message but `auth` and `ping` is refused (401) and nothing is sent to it; `WS_IS_AUTH_REQUIRED`                                                             |
-| `authTimeoutMs`       | 0 (none)        | a connection that has not authenticated within it is closed (`authCloseCode`); `WS_AUTH_TIMEOUT_MS`                                                                                                   |
-| `authCloseCode`       | 1008            | the close code of the auth deadline, the expiry and Live's call before `auth`: 1008 or 3000-4999 (4401); `WS_AUTH_CLOSE_CODE`                                                                         |
-| `plugs`               | none            | packages that take messages of their own types beside the handlers (`wsLive()`); see [Plugs](#plugs)                                                                                                  |
-| `drainTimeoutMs`      | 10 000          | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind                                       |
+| Option                | Default           | Meaning                                                                                                                                                                                               |
+| --------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`                | `/ws`             | below the HTTP server's context path: `/orders-api/ws`                                                                                                                                                |
+| `maxPayloadBytes`     | 1 MB              | a larger message closes the connection (1009)                                                                                                                                                         |
+| `allowedOrigins`      | same origin       | the `Origin` values a browser may connect from; without a list only a browser whose `Origin` names the upgrade's `Host` (a client without `Origin` connects either way)                               |
+| `pingIntervalMs`      | 30 000            | heartbeat; a connection that misses one is closed                                                                                                                                                     |
+| `isBaggageTrusted`    | unset             | whether the upgrade's W3C `baggage` header sets context fields of the connection; unset, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default); the trace context is read either way |
+| `maxMessagesInFlight` | 32                | messages of one connection whose handlers run at once; one more closes the connection (1008)                                                                                                          |
+| `maxAuthWaitMessages` | 16                | messages of one connection that may wait for its pending `auth`; one more is answered with `AuthWaitFullError` (429) and not kept; `0` lets none wait                                                 |
+| `maxAuthWaitBytes`    | `maxPayloadBytes` | bytes of data those waiting messages may hold together; a message that would pass it is answered with `AuthWaitFullError` (429) and not kept                                                          |
+| `messageRate`         | none              | messages of one connection in a fixed window (`{ limit, windowMs }`); one more closes the connection (1008)                                                                                           |
+| `maxBufferedBytes`    | 4 MB              | bytes one connection may have waiting to go out; a send beyond it closes the connection (1013; Socket.IO disconnects)                                                                                 |
+| `closeTimeoutMs`      | 5 000             | how long a shutdown waits for the close handshakes (1001); the connections still open after it are cut                                                                                                |
+| `credentialHeaders`   | `authorization`   | the headers an `auth` message may set                                                                                                                                                                 |
+| `isAuthRequired`      | off               | until the connection authenticated, every message but `auth` and `ping` is refused (401) and nothing is sent to it; `WS_IS_AUTH_REQUIRED`                                                             |
+| `authTimeoutMs`       | 0 (none)          | a connection that has not authenticated within it is closed (`authCloseCode`); `WS_AUTH_TIMEOUT_MS`                                                                                                   |
+| `authCloseCode`       | 1008              | the close code of the auth deadline, the expiry and Live's call before `auth`: 1008 or 3000-4999 (4401); `WS_AUTH_CLOSE_CODE`                                                                         |
+| `plugs`               | none              | packages that take messages of their own types beside the handlers (`wsLive()`); see [Plugs](#plugs)                                                                                                  |
+| `drainTimeoutMs`      | 10 000            | how long a shutdown waits in all for the handlers still running (messages, `@OnConnect`, `@OnDisconnect`); one still running after it is logged and left behind                                       |
 
 A connection takes sends, broadcasts and room messages only once its `@OnConnect` handlers
 passed and, with `isAuthRequired`, once it authenticated; `join` of a connection that closed is
@@ -250,6 +252,55 @@ not with one-time tickets in the URL.
   broadcast or room message reaches it; it may be put into rooms, which reach it once it
   authenticated. Without `isAuthRequired` a connection is served as soon as its `@OnConnect`
   handlers passed, and each message's own `@Authenticate` decides.
+- Messages behind a pending `auth` wait for it (2026-12-23, decided by proposal of the
+  leyyo-refactor session, not by the user; found by `nvl-t999` of leyyo/nest-vs-leyyo-mono). A
+  client sends `auth` and its first messages in one go (a browser queues its sends at open), and
+  the second used to be refused with 401 a moment before the `auth` passed. Now, from the moment
+  an `auth` of a connection that has not authenticated starts until it settles, every other
+  message of that connection but `ping` waits in arrival order (`Connection.authWait` of
+  `server.ts`):
+  - the `auth` passed: its answer is sent first, then the waiting messages go on in arrival order,
+    before any message that arrives later (they resume in the same turn of the event loop);
+  - a handler rejected it: after the answer of the `auth` each waiting message is answered with
+    `UnauthenticatedConnectionError` (401, to its own `replyTo`; an `error` message when it asked
+    for no answer), then the connection is closed as before (`authentication rejected`). They are
+    refused by the server also when they are a plug's or the server does not require
+    authentication: the connection is going away and never runs anything with a half-written
+    identity (finding 12b-38);
+  - the deadline (`authTimeoutMs`) passed while it was pending: the same refusals, then the close
+    (`authentication timeout`);
+  - the credentials message was of a wrong shape (`InvalidCredentialsMessageError`, the connection
+    stays): the waiting messages go on as they would have without the wait, so with
+    `isAuthRequired` each gets its 401 and a plug decides for its own;
+  - the connection closed: they end without a handler and without an answer, and nothing of them
+    is kept (websocket-t237).
+    A message that comes with no `auth` pending is refused at once, as before: nothing waits for an
+    `auth` that was never sent. A connection that authenticated keeps no wait: an `auth` with new
+    credentials (a refresh) runs beside its messages as before.
+  - It holds for every message, not only under `isAuthRequired`: a plug's message
+    (`@leyyo/websocket-live` closes a connection that calls before it authenticated, and refuses
+    its `subscribe`) and, on a server that does not require authentication, a handler's message
+    whose own `@Authenticate` would have read the credentials from before the `auth`.
+  - Bounds, per connection: the wait lasts as long as the `auth` handlers run, at most
+    `authTimeoutMs` when one is set; at most `maxAuthWaitMessages` messages (16) and
+    `maxAuthWaitBytes` bytes of data (`maxPayloadBytes`, 1 MB) wait. A message beyond either is
+    answered at once with `AuthWaitFullError` (429, `bound`: `messages` or `bytes`) and not kept;
+    the client sends it again after the answer of its `auth`. 16 is half of `maxMessagesInFlight`
+    (32): a waiting message counts as running, so the bound has to answer before that cap closes
+    the connection (1008), with room left for pings and the `auth` itself; an application that
+    lowers `maxMessagesInFlight` to 16 or less lowers this one too. The bytes follow
+    `maxPayloadBytes`: any one message the server takes can wait, and a connection that has not
+    authenticated never holds more than one frame of the largest size already costs. The bytes
+    are those of the data as JSON (a text or a binary value by its length), measured only for a
+    message that waits. `messageRate` counts waiting messages as any other.
+  - A second `auth` while one is pending runs at once and on its own, as it always did (the
+    handlers of both run, each is answered); the wait ends with the first that authenticates the
+    connection or is rejected, else with the last one to settle.
+  - Cost: one field read per message (`connection.authWait`), `undefined` on a connection that
+    authenticated and on a server without `@OnAuthenticate`.
+  - Both providers hand their messages to the same `WsSession.receive`, so `ws` and Socket.IO get
+    it from the base package (websocket-t239 runs the passing case on both, on real ports); neither has an auth step of its own,
+    and the repository has no client package (the test clients send without waiting).
 - `@OnConnect` still runs at the upgrade, before any `auth`, with the upgrade request only; it
   does not authenticate (leave `@Authenticate` off it). When a security middleware on it verified
   claims (`AUTH_CLAIMS`) with `exp`, the connection is closed at that time like after an `auth`
@@ -287,7 +338,8 @@ without plugs runs no plug code; nothing changes for it.
   that may receive (never through the relay: for what every pod hears itself).
 - A message of a plug's type reaches `receive` in the connection's context, inside the cap on
   messages in flight, before the check of `isAuthRequired`: the plug decides what a connection
-  that has not authenticated gets. It answers through `message.answer`, as a handler's answer is
+  that has not authenticated gets. While an `auth` of that connection is pending the message waits
+  for it first, like a handler's (see "Authentication", 2026-12-23). It answers through `message.answer`, as a handler's answer is
   sent. The connection it sees carries the caller's `request` (`CALL_REQUEST`).
 - `expiryGraceMs`: when a plug gives one (the longest counts), a connection whose token expired
   takes no new message, keeps its running ones at most that long and then closes; `0` closes at

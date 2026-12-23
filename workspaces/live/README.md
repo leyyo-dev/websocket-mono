@@ -85,7 +85,9 @@ call and subscription runs as the connection's caller, who authenticates with th
 - `path` is full (the context path included) with its query; `body` is plain JSON. `id` is
   required (`InvalidLiveMessageError` otherwise, as an `error` message).
 - **No token, no connection**: a connection that sends `http` before it authenticated is closed
-  (`WS_AUTH_CLOSE_CODE`, 1008 by default, reason `unauthenticated call`), unanswered. `@Public`
+  (`WS_AUTH_CLOSE_CODE`, 1008 by default, reason `unauthenticated call`), unanswered. One sent
+  right behind the `auth` message, before its answer, waits for it and runs when it passed
+  (`maxAuthWaitMessages` of `@leyyo/websocket`); so does a `subscribe`. `@Public`
   routes are not reachable without a token here either: open calls go over HTTP.
 - The caller is the connection: its request's headers, with the credentials of its `auth`
   message. A message may set only the headers of `WS_LIVE_CALL_HEADERS` (`virtualCallHeaders` of

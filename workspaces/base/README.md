@@ -290,6 +290,32 @@ the verified claims (`AUTH_CLAIMS`) carry `exp`, as a JWT's do, the connection i
 message: the `@OnAuthenticate` handlers run again (`isAuthenticated` is `true` then) and the
 connection lives until the new `exp`.
 
+A client need not wait for the answer of its `auth` before it sends more: messages that come
+while the `auth` is being verified wait for it, in arrival order (all but `ping`, also those of a
+plug such as `@leyyo/websocket-live`).
+
+```jsonc
+{ "type": "auth", "id": "1", "data": { "authorization": "Bearer ..." } }   // sent together,
+{ "type": "orders.feed", "id": "2" }                                       // without waiting
+{ "type": "auth", "replyTo": "1", "data": true }                            // the auth first,
+{ "type": "orders.feed", "replyTo": "2", "data": { ... } }                  // then what waited
+```
+
+- When the `auth` passes, its answer goes out first and the waiting messages run in arrival
+  order, before any later one.
+- When a handler refuses it, or the deadline (`authTimeoutMs`) passes meanwhile, each waiting
+  message is answered with `UnauthenticatedConnectionError` (401) and the connection is closed.
+- A message sent with no `auth` before it is refused at once (with `isAuthRequired`); nothing
+  waits for an `auth` that was never sent.
+- One connection may have `maxAuthWaitMessages` messages (16) and `maxAuthWaitBytes` bytes of
+  their data (`maxPayloadBytes`, 1 MB) waiting. One more is answered at once with
+  `AuthWaitFullError` (429, `params.bound`: `messages` or `bytes`) and not kept: send it again
+  after the answer of the `auth`. A waiting message counts as running, so keep
+  `maxAuthWaitMessages` below `maxMessagesInFlight`.
+- A connection that closes while messages wait keeps none of them.
+- A second `auth` sent before the first was answered is verified on its own, as ever; the wait
+  ends with the first that passes or is refused.
+
 Two settings of `.ws(...)` close the door to connections that never authenticate; both are off by
 default, and the setup wins over the environment (`WsConfig`). A third picks the close code of a
 connection closed for its credentials:
@@ -299,6 +325,16 @@ connection closed for its credentials:
 | `isAuthRequired` | `WS_IS_AUTH_REQUIRED` | off     | until the connection authenticated, every message but `auth` and `ping` is answered with `UnauthenticatedConnectionError` (401), and no send, broadcast or room message reaches it                          |
 | `authTimeoutMs`  | `WS_AUTH_TIMEOUT_MS`  | `0`     | a connection that has not authenticated within it is closed (`authCloseCode`); `0` waits without end                                                                                                        |
 | `authCloseCode`  | `WS_AUTH_CLOSE_CODE`  | `1008`  | the close code of the auth deadline, the token's expiry and Live's call before `auth`: 1008, or 3000-4999 (4401) so clients tell a token problem from any other close; opt-in. Socket.IO has no close codes |
+
+The bounds of the messages that wait for a pending `auth` are options of `.ws(...)` only, like
+the other limits of a connection:
+
+| Option                | Default           | Meaning                                                                                                                                  |
+| --------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxAuthWaitMessages` | 16                | messages of one connection that may wait for its pending `auth`; one more is answered with `AuthWaitFullError` (429); `0` lets none wait |
+| `maxAuthWaitBytes`    | `maxPayloadBytes` | bytes of data they may hold together (as JSON); a message that would pass it is answered with `AuthWaitFullError` (429)                  |
+
+A value that is not a whole number of 0 or more fails the setup (`leyyo.websocket.invalid-auth-wait`).
 
 Either needs an `@OnAuthenticate` handler (`leyyo.websocket.no-authenticate` at mount otherwise).
 `@OnConnect` runs at the upgrade, before any `auth` message, with the upgrade request only: leave

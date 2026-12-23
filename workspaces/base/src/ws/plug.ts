@@ -98,7 +98,8 @@ export interface WsPlug {
    * `auth`) nor a type of a handler or of another plug: the mount fails otherwise
    * (`leyyo.websocket.plug-type-taken`). A message of these types reaches the plug before the
    * server's own check of `isAuthRequired`; the plug decides what a connection that has not
-   * authenticated gets.
+   * authenticated gets. While an `auth` of the connection is pending, the message waits for it
+   * first; when that `auth` is rejected the server refuses it (401) and the plug never sees it.
    */
   readonly types: readonly string[];
   /**

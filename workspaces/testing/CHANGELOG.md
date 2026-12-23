@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.7 (2026-12-23)
+
+messages behind a pending auth wait for it, in order and bounded, instead of being refused
+
 ## 2.0.6 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)
