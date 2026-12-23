@@ -5,6 +5,7 @@ import type { PublicError } from '@leyyo/core';
 import type { HttpUpgrade } from '@leyyo/server';
 import { closeCodeCheck, WsConfig } from '../config/ws.config.ts';
 import { originCheck } from '@leyyo/server';
+import { wsAttachWatch } from './attach-watch.ts';
 import type { WsPlug } from './plug.ts';
 
 /** The upgrade request a connection came in with, whatever the library. */
@@ -507,4 +508,8 @@ provider.defineArea<WsProvider>({
   area: 'ws',
   base: WsProvider,
   requires: ['http-server'],
+  // The host mounts a server attached after its ready hook (record-39).
+  onAttach: (ws) => {
+    wsAttachWatch.added(ws);
+  },
 });

@@ -724,8 +724,14 @@ wsServer.types; // ['orders.create']: the other socket of the file is not mounte
 
 - Two applications, or two tests, in one process serve only their own handlers.
 - The overrides of a test container reach the handlers, lazy ones included.
+- A server attached after the host mounted (2026-12-23, record-39): an application without
+  controllers (it only sends, or Live takes its messages) that attaches its `ws` provider inside
+  a ready hook after the host's, or while it runs, used to get nothing, silently: no upgrade, no
+  health check, no relay. The host now mounts it in the attach, with the same container, checks
+  it, starts its relay at `serve` (at once when the application already runs) and closes it at
+  the drain; a mount that cannot work (no HTTP server) fails at the attach line.
 
-**websocket-u182** websocket-t181
+**websocket-u182** websocket-t181, websocket-t222 … websocket-t227
 
 ## Notifications of the records on the user's open sockets (2026-12-18)
 

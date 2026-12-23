@@ -62,6 +62,15 @@ through `healthChecks` of `@leyyo/core`: it fails with `WsServerUnavailableError
 takes connections (not mounted, or closing) and with `WsRelayUnavailableError` while a relay is set
 up but has not started (broadcasts and room messages reach only this pod meanwhile). Providers run the shared tests of `@leyyo/websocket-testing` (`wsSuite`).
 
+Attach the server before the application starts, or in a bootstrap hook: the host mounts at
+`ready` and finds it. A server attached later (inside a ready hook that runs after the host's, or
+while the application runs) joins as it is attached: it is mounted on the HTTP server with the
+host's container, gets its health check, and its relay starts at `serve`, or at once when the
+application already runs (a relay that is refused then is logged as an error). What the mount
+refuses, such as a missing HTTP server, is thrown by that `attach()`. Such an application has no
+`@WsController` classes: with controllers and no server the start had already failed
+(`leyyo.websocket.no-server`).
+
 ## Message contract
 
 `@WsApi` shares a service's plain WebSocket messages with its front ends the way `@HttpApi`

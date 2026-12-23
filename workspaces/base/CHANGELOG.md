@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.51 (2026-12-23)
+
+a provider attached after the host mounted joins (ws, grpc) or is refused with a named error (api-doc) (record-39)
+
 ## 2.0.50 (2026-12-23)
 
 websocket-socketio: long polling as an opt-in transport, through the raw path of the HTTP server (websocket-3)

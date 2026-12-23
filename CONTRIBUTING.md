@@ -51,6 +51,11 @@ and its decisions are in `docs/design.md`, the later phases in `docs/todo.md` of
   path, and compares the loaded class with it (`lazyRecords.verify` of `lazyRecords.hostDataOf`);
   one loaded at start is mounted eagerly and compared there.
 
+- A server attached after the host's ready hook (record-39): `onAttach` of the area tells
+  `wsAttachWatch` (`src/ws/attach-watch.ts`), and `WsServerHost._startLate` mounts it in the
+  attach, registers its check and, after `serve`, starts its relay (`docs/design.md`,
+  "Lifecycle", 2026-12-23). Providers need no code for it.
+
 ## Code
 
 English, JSDoc on every export, `.ts` extensions in relative imports, `import type`, full

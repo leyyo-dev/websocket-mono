@@ -546,6 +546,44 @@ the close handshakes before it cuts the rest. The handler waits share one bound,
 `drainTimeoutMs` (10 s); so a handler never runs after the drain against resources that later
 `@OnDrain` / `@OnShutdown` hooks closed, unless it outlives the bound.
 
+### A server attached after the host mounted (2026-12-23, record-39)
+
+Decided by the agent that did the todo item, not by the user yet.
+
+`WsServerHost` has no bootstrap hook: it mounts at `ready`, so a server attached in any bootstrap
+hook, or in a ready hook that says `before: [WsServerHost]`, is found (websocket-t222, t226). The
+trap of record-39 was one stage later: a server attached after the host's ready hook (inside a
+ready hook that runs after it, or while the application runs) was never mounted, got no
+`websocket-<name>` check and its relay never started, without a word. It only happens to an
+application without `@WsController` classes (a server that only sends, or one whose plugs take
+the messages, as Live): with controllers and no server the host's mount had already refused the
+start (`leyyo.websocket.no-server`).
+
+1. **It joins, it is not refused.** A late server can be served: the upgrades of a path are looked
+   up per request by the `http-server` providers, so a path added to a listening server is taken
+   (tried by hand with `WsLibProvider` on `NodeHttpProvider` after the start; Socket.IO's
+   `addRawPath` was not tried). The application has no controllers to route, so nothing of the
+   mount is missed. Refusing it would only move the attach line of a working setup.
+2. **The watch.** `onAttach` of the area (`provider.defineArea`) tells `wsAttachWatch`
+   (`src/ws/attach-watch.ts`, internal), watched from the host's ready hook until its stop,
+   forgotten by `testResets`. The area holds one server, so the watch is told only when none was
+   attached in time: one mount, by `start` or by `_startLate`, never both (websocket-t226).
+3. **`_startLate`** runs in the attach: `wsServer.mount` with the host's container, then the
+   health check. What the mount refuses (`leyyo.websocket.no-http-server`,
+   `leyyo.http.upgrade-unsupported`, a taken path) reaches the caller of `attach()`
+   (websocket-t224); the provider stays in the pool, as the core says of a throwing `onAttach`.
+4. **The relay keeps its stage.** During the start the relay of a late server starts in `serve`
+   with the others' rule (common-1774: never before the checks passed), and a relay that is
+   refused fails the start there. So there is no `connectLate` at `ready` and `verify`, which the
+   MQTT broker host needs for its listen: nothing of a late server runs before `serve`. After
+   `serve` the relay starts at once; a refused one is logged as an error (`A WebSocket server
+attached after the start failed to start its relay`, websocket-t225); an unreachable one is
+   tried again in the background as always, the check `DOWN` meanwhile (not tested for a late
+   server).
+5. **Not covered.** `wsServer.lazy(...)` after the mount is still refused
+   (`leyyo.websocket.lazy-after-start`), and a controller class defined after the start is not
+   routed: a late server serves what the first mount would have.
+
 ## Call endpoints
 
 `wsServer.mount` reports the path and the message types on the hub with `callEndpointTool` of

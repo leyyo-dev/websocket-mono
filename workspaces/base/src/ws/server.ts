@@ -68,6 +68,7 @@ import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.t
 import { wsMetrics } from './metrics.ts';
 import { unsecuredHandlers } from './unsecured-handlers.ts';
 import { wsApiCheck } from './ws-api-check.ts';
+import { wsAttachWatch } from './attach-watch.ts';
 import type { WsPlug, WsPlugHost } from './plug.ts';
 import {
   WsProvider,
@@ -2127,21 +2128,32 @@ testResets.register('leyyo.websocket.server', async () => {
  * Puts the WebSocket server into the lifecycle: handlers are mounted when the application gets
  * ready; the connections are closed when the application drains. `wsMetrics` measures the
  * connections and the messages through `metricFactory` of `@leyyo/core`; they reach the metrics
- * endpoint once the application plugs a metrics package into the core.
+ * endpoint once the application plugs a metrics package into the core. A server attached after
+ * `start` ran (inside a ready hook that runs after it, or while the application runs) joins the
+ * same way as it is attached (record-39).
  */
 @Injectable()
 export class WsServerHost {
   private _started = false;
+  /** Whether the start still goes on (`serve` has not run): the relay of a late one starts there. */
+  private _isStarting = true;
+
   /**
    * Mounts the handlers of the application this host runs in (the controllers of its container,
    * not every controller of the process), so the checks of the start see them, and registers a
    * non-critical health check, `websocket-<name>` (the provider's name), once per process. The
-   * upgrades come once the HTTP server listens, in its `@OnServe`.
+   * upgrades come once the HTTP server listens, in its `@OnServe`. From here to the close a server
+   * joins as it is attached (record-39).
    */
   @OnReady()
   start(): void {
     this._started = true;
+    this._isStarting = true;
     const ws = wsServer.mount({ container: containerOf(this) });
+    // The area holds one server: the watch is told only when none was attached in time.
+    wsAttachWatch.watch((w) => {
+      this._startLate(w);
+    });
     if (ws !== undefined) {
       this._registerCheck(ws.name);
     }
@@ -2149,16 +2161,20 @@ export class WsServerHost {
 
   /**
    * Starts the relay, which takes the messages other processes send to connections, once the
-   * checks of the start passed (common-1774): a start that fails them never takes one.
+   * checks of the start passed (common-1774): a start that fails them never takes one. The relay
+   * of a server attached during the start (after `start`) starts here too, and fails the start as
+   * one attached in time.
    */
   @OnServe()
   async serve(call?: HookCall): Promise<void> {
     await wsServer.connectRelay(call?.signal);
+    this._isStarting = false;
   }
 
-  /** Closes the connections and the WebSocket server. */
+  /** Ends the watch, then closes the connections and the WebSocket server. */
   @OnDrain()
   async stop(call?: HookCall): Promise<void> {
+    wsAttachWatch.unwatch();
     if (this._started) {
       this._started = false;
       await wsServer.close(call === undefined ? undefined : Math.max(0, call.timeoutMs - 1));
@@ -2169,6 +2185,30 @@ export class WsServerHost {
   @OnShutdown()
   async rollback(call?: HookCall): Promise<void> {
     await this.stop(call);
+  }
+
+  /**
+   * Brings a server attached after `start` into the lifecycle, in the attach itself: it is mounted
+   * on the HTTP server with the plugs of its setup (the application has no controllers, or `start`
+   * had refused them without a server) and its health check is registered; what the mount refuses
+   * (no HTTP server, one that takes no upgrades, a taken path) reaches the caller of `attach()`.
+   * During the start its relay starts in `serve`; after it, at once, a failure logged as an error.
+   */
+  private _startLate(ws: WsProvider): void {
+    const mounted = wsServer.mount({ container: containerOf(this) });
+    if (mounted === undefined) {
+      return;
+    }
+    this._registerCheck(mounted.name);
+    if (this._isStarting) {
+      return;
+    }
+    wsServer.connectRelay().catch((e: unknown) => {
+      log.error('A WebSocket server attached after the start failed to start its relay', e, {
+        server: ws.name,
+        provider: ws.tech,
+      });
+    });
   }
 
   /** The check of the server: up while it takes connections and its relay (if any) runs. */
