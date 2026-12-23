@@ -499,6 +499,9 @@ tenant, and a filter per receiver of what each one may see.
 topics, a room per topic and tenant, refused with 403 when its caller may not list the entity
 (`permissionCheck`). The event is thin, `{ id, revision }`; the client fetches the record with a
 call, whose route applies the record and field rules.
+The entity area writes a lifecycle event only for a reader; the mounted plug declares itself the
+reader of its topics for the repositories of its process, and a service that writes the records
+elsewhere declares it with `entities.hook({ lifecycle })`.
 
 ```ts
 wsLive({

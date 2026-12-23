@@ -431,15 +431,35 @@ the connection lifecycle of `graphql-ws`.
   ```
 
 - **The names are the entity's**: the lifecycle topics of leyyo/entity-mono,
-  `{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-recovered`,
-  `.record-removed` (`entityNames.eventTopic`), so an event has one name on the broker and on the
+  `{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-removed`
+  (`entityNames.eventTopic`), so an event has one name on the broker and on the
   socket. A service may add topics of its own of the same form (`nam.9`: `<domain>.<event>`, past
   tense). Only the topics declared on the plug are needed from the hub
   (`hub.need('websocket', topic)`, mode `broadcast`: every pod, as each pod has its own
-  connections) and may be subscribed. The plug does not import `@leyyo/entity`: it reads the data
+  connections) and may be subscribed. The plug reads the data
   of an entity event (`EntityEventData` of its outbox): `id` (text, or a number taken as text),
   `revision` (a whole number) and `isolation` (the record's isolation values by name). An event
   of another shape, or without a value of the topic's isolation, is dropped (debug log).
+- **The plug declares its reader (2026-12-23).** Since `@leyyo/entity` 2.0.129 a write leaves a
+  lifecycle event only when something reads it, and a need of the hub is not known to a
+  repository; without a declaration the rooms get nothing. `LiveLifecycleNeeds`
+  (`live-lifecycle-needs.ts`), started by `LiveEvents.mount` and stopped by `close`, declares
+  `entities.$leyyo.needLifecycle(fqn, { events })` for every repository of the process whose
+  lifecycle topics (`entityNames.eventTopic(fqn, event)`, over `LiveRecordEventItems`) are among
+  the declared ones: only the events a topic names. A topic cannot be turned back into an FQN
+  (the key is lower-cased), so the match goes from the repositories to the topics; the need
+  itself is kept by FQN and asked at every write, independent of the repository, but the FQN is
+  only known once the repository exists, so `repositories.onAdded` declares one made after the
+  mount (websocket-t228 to t230). Decided by the session that did the work, not by the user:
+  `@leyyo/entity` becomes an optional peer of `@leyyo/websocket-live` (`^2.0.129`), loaded with a
+  dynamic `import()` at the mount, since `mount` is synchronous and an application without
+  entities must not need the package; a module that is not installed means no repository and
+  nothing to declare, any other load error is logged (`warn`). The cost: a write in the instant
+  between the mount and the end of the load leaves no event. The other way, the entity area
+  reading the needs of the hub by itself, was not taken: it is entity-mono's to decide. The
+  writer in another service cannot be reached from here: its application declares
+  `entities.hook({ lifecycle: { events } }, { models })`. `record-recovered` left
+  `LiveRecordEvent` the same day (entity-mono removes the event).
 - **What the client does with them**: drop the record on `record-removed` or `record-trashed`;
   on `record-updated`, fetch it again when it is on screen and the revision is newer than its own;
   on `record-created`, fetch it or the list when it fits the list on screen. An event whose

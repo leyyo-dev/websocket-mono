@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.12 (2026-12-23)
+
+declare the lifecycle events this package reads (prd.11)
+
 ## 2.0.11 (2026-12-07)
 
 Bound WebSocket provider close; cancel pending relay starts at stop

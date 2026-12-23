@@ -15,7 +15,7 @@ describe('live shapes', () => {
       'http' | 'subscribe' | 'unsubscribe' | 'resync'
     >();
     expectTypeOf<LiveRecordEvent>().toEqualTypeOf<
-      'record-created' | 'record-updated' | 'record-trashed' | 'record-recovered' | 'record-removed'
+      'record-created' | 'record-updated' | 'record-trashed' | 'record-removed'
     >();
     expectTypeOf<LiveHttpRequest['method']>().toEqualTypeOf<LiveHttpMethod>();
     expectTypeOf<LiveHttpResponse>().toEqualTypeOf<{

@@ -23,6 +23,7 @@ import { LiveSubscriptionForbiddenError } from './errors/live-subscription-forbi
 import { LiveTopicNotFoundError } from './errors/live-topic-not-found.error.ts';
 import { liveAnswers } from './live-answers.ts';
 import { LiveBuffer } from './live-buffer.ts';
+import { LiveLifecycleNeeds } from './live-lifecycle-needs.ts';
 
 const log = logger.named('leyyo.websocket.live.LiveEvents');
 
@@ -94,6 +95,8 @@ export class LiveEvents {
   private _buffer = new LiveBuffer({ size: 1, maxAgeMs: 0 });
   /** What drops the needs of the hub. */
   private _needs: (() => void)[] = [];
+  /** The reader Live declares for the lifecycle topics of the repositories of this process. */
+  private readonly _lifecycle = new LiveLifecycleNeeds();
   /** Stops the loop that prunes the buffer. */
   private _sweep: StopWork | undefined;
 
@@ -105,7 +108,10 @@ export class LiveEvents {
     return Object.keys(this._options.topics);
   }
 
-  /** Needs the declared topics from the hub and starts the buffer. */
+  /**
+   * Needs the declared topics from the hub, declares itself the reader of those that are lifecycle
+   * topics of a repository of this process (`LiveLifecycleNeeds`) and starts the buffer.
+   */
   mount(host: WsPlugHost): void {
     this._host = host;
     const { bufferSize, bufferMs } = config.isLoaded ? config.get(LiveConfig) : new LiveConfig();
@@ -117,6 +123,7 @@ export class LiveEvents {
         }),
       );
     }
+    void this._lifecycle.start(this.topics);
     if (bufferMs > 0) {
       // On `backgroundWork` of `@leyyo/core`: it never keeps the process alive.
       this._sweep = backgroundWork.every(
@@ -129,8 +136,9 @@ export class LiveEvents {
     }
   }
 
-  /** Drops the needs of the hub and forgets the buffer. */
+  /** Drops the needs of the hub and the declared readers, and forgets the buffer. */
   close(): void {
+    this._lifecycle.stop();
     for (const drop of this._needs) {
       drop();
     }

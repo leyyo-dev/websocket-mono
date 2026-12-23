@@ -121,7 +121,24 @@ call and subscription runs as the connection's caller, who authenticates with th
   each pod has its own connections) and may be subscribed (`LiveTopicNotFoundError`, 404). The
   application gives the hub where topics are heard (`hub.useTopics(brokerHubTopics(broker))`);
   the lifecycle topics of leyyo/entity-mono's outbox (`{entity}.record-created`, ...) carry the
-  record's `id`, `revision` and `isolation`. Live does not import `@leyyo/entity`.
+  record's `id`, `revision` and `isolation`.
+- A repository of `@leyyo/entity` writes a lifecycle event only when something reads it. The
+  mounted plug declares itself the reader: for every repository of the process, also one made
+  after the mount, the declared topics that are lifecycle topics of its entity
+  (`entityNames.eventTopic`: `shop.Order` -> `shop.order.record-updated`) are declared, until the
+  server closes; nothing is to be set for it. `@leyyo/entity` is an optional peer, loaded at the
+  mount when the application has it; a write in the instant before it is loaded leaves no event.
+  A topic whose entity another service writes is out of its reach: that service declares the
+  reader where it is set up, else its writes leave no event and the rooms stay silent:
+
+  ```ts
+  // in the service that writes the records
+  entities.hook(
+    { lifecycle: { events: ['record-updated', 'record-removed'] } },
+    { models: [Order] },
+  );
+  ```
+
 - An event is thin, `{ id, revision }`; the client fetches the record with a call, whose route
   applies the record and field rules.
 - A subscription is a room per topic and isolation: a connection gets only its own tenant's events
