@@ -342,7 +342,8 @@ metrics come from a community package and code per gateway.
 
 **What Leyyo offers.** `wsServer.mount` reports the path and every `@OnMessage` type on the hub
 (`callEndpointTool` of `@leyyo/core`, `area: 'websocket'`, `role: 'server'`), each marked used at
-its first connection or message. `wsMetrics` counts open connections and handled messages
+its first connection or message. A hub attached after the mount reads them again from the server;
+without a hub nothing is kept (2026-12-23). `wsMetrics` counts open connections and handled messages
 (`websocket_messages_total`, by type and result) through the core's `metricFactory`.
 
 **What it brings.**

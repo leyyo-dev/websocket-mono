@@ -559,6 +559,14 @@ class WsServerImpl implements WsServer {
   /** Whether `mount` ran; a lazy controller declared later would never be routed to. */
   private _isMounted = false;
 
+  constructor() {
+    // A hub attached after the mount reads the path and the types again; without one nothing is
+    // read. The provider is set once the server reported, and gone when it closed.
+    callEndpointTool.registerSource('websocket', 'server', () =>
+      this._provider === undefined ? [] : this._endpointsOf(this._provider.library),
+    );
+  }
+
   get types(): readonly string[] {
     return [...this._messages.keys()];
   }
@@ -1324,23 +1332,38 @@ class WsServerImpl implements WsServer {
    * what it serves.
    */
   private _report(tech: string): void {
-    const path: CallEndpointInput = { area: 'websocket', tech, role: 'server', target: this._path };
-    callEndpointTool.declare(path);
-    this._observePath = callEndpointTool.observer(path);
-    for (const [type, mounted] of this._messages) {
-      const endpoint: CallEndpointInput = { ...path, method: type };
-      callEndpointTool.declare(endpoint);
-      this._messages.set(type, { ...mounted, observe: callEndpointTool.observer(endpoint) });
-    }
     this._plugObservers = new Map();
-    for (const plug of this._plugs) {
-      const topics = (plug.catalog?.sends ?? []).filter((m) => m.isTopic === true);
-      for (const type of [...plug.types, ...topics.map((m) => m.type)]) {
-        const endpoint: CallEndpointInput = { ...path, method: type };
-        callEndpointTool.declare(endpoint);
-        this._plugObservers.set(type, callEndpointTool.observer(endpoint));
+    for (const endpoint of this._endpointsOf(tech)) {
+      callEndpointTool.declare(endpoint);
+      const observe = callEndpointTool.observer(endpoint);
+      const type = endpoint.method;
+      const mounted = type === undefined ? undefined : this._messages.get(type);
+      if (type === undefined) {
+        this._observePath = observe;
+      } else if (mounted === undefined) {
+        this._plugObservers.set(type, observe);
+      } else {
+        this._messages.set(type, { ...mounted, observe });
       }
     }
+  }
+
+  /**
+   * The path, the message types and the plugs' types and topics as call endpoints, in this order:
+   * what `_report` declares at the mount, and what `callEndpointTool` reads again when the hub
+   * gets its transport after it (leyyo/common-mono `docs/hooks.md`, section 9). Built from what
+   * the server keeps to route its messages, never a list of its own.
+   */
+  private _endpointsOf(tech: string): CallEndpointInput[] {
+    const path: CallEndpointInput = { area: 'websocket', tech, role: 'server', target: this._path };
+    const topics = this._plugs.flatMap((plug) => [
+      ...plug.types,
+      ...(plug.catalog?.sends ?? []).filter((m) => m.isTopic === true).map((m) => m.type),
+    ]);
+    return [
+      path,
+      ...[...this._messages.keys(), ...topics].map((type) => ({ ...path, method: type })),
+    ];
   }
 
   /** Starts a relay; what arrives on its channel goes to this pod's connections. */

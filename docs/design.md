@@ -629,6 +629,16 @@ notices such as `resync`): role `server` is what it serves. Metadata only: count
 this repository (the tests use the libraries' own clients), so nothing is reported with the
 `client` role.
 
+Without a transport of the hub for the area `calls` (or the default) nothing is kept, sent or
+read (2026-12-23, `@leyyo/core` 2.0.271; until then the endpoints were remembered for a hub that
+might come). A hub attached after the mount still learns them: the server registers itself as
+the source of `('websocket', 'server')` (`callEndpointTool.registerSource`), read once when the
+transport comes, so no `leyyo.core.hub.endpoints.early` warning names the server
+(websocket-t231 … websocket-t233). The source and the mount share one builder (`_endpointsOf`),
+over the path, the mounted types and the plugs the server keeps to route its messages; no list
+is kept only for it. A server that closed gives nothing. Taken by the session that works the
+todo, not by the user yet.
+
 ## Tests
 
 `wsSuite` of `@leyyo/websocket-testing`: every provider runs it on a real port with the node

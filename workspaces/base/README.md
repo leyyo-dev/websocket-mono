@@ -624,3 +624,7 @@ is observed with the first connection, a type with its first message. The types 
 reported the same way, and so are their topics (`isTopic` in their catalog), observed with the
 first event delivered. A type no handler takes and the other types the server sends out (`send`,
 `broadcast`, `toRoom`, a plug's notices) are not reported. Metadata only; counts are in the metrics.
+Without a transport of the hub for the area `calls` (or the default) nothing is kept, sent or read
+(2026-12-23). A hub attached after the mount still learns them: the server is the source of
+`('websocket', 'server')` (`callEndpointTool.registerSource`, `@leyyo/core` 2.0.271), read once
+when the transport comes, so no `leyyo.core.hub.endpoints.early` warning names the server.

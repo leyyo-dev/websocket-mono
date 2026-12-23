@@ -7,6 +7,8 @@ import {
   callEndpointTool,
   config,
   defineCheck,
+  hub,
+  logger,
   NoInput,
   Output,
   provider,
@@ -18,6 +20,7 @@ import {
   OnAuthenticate,
   OnMessage,
   WsController,
+  WsProvider,
   wsServer,
   type WsAnswer,
   type WsPlug,
@@ -134,6 +137,8 @@ describe('plugs and the close code of credentials', () => {
     provider.$testClear('ws');
     provider.$testClear('http-server');
     config.$testReset();
+    await hub.stop();
+    hub.$testReset();
     callEndpointTool.$testReset();
     vi.restoreAllMocks();
   });
@@ -204,6 +209,8 @@ describe('plugs and the close code of credentials', () => {
         { type: 'plug.notice', payload },
       ],
     });
+    // The endpoints are kept only while the hub has a transport for them.
+    hub.use(testTool.transport());
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create()
       .ws({ plugs: [plug] })
@@ -217,6 +224,80 @@ describe('plugs and the close code of credentials', () => {
     plug.host?.deliver('plug-room', 'plug.changed', { id: '1' });
     plug.host?.deliver('plug-room', 'plug.notice', {});
     testMatch.same(observed, ['path', 'plug.do', 'plug.changed']);
+  });
+
+  test('[websocket-t231] a hub attached after the mount learns the path, the types and the plugs’ types and topics from the server, with no warning of early endpoints', async () => {
+    const lines = logger.$testCapture();
+    const payload = { type: 'object' };
+    const plug = new RecordingPlug(['plug.do'], 0, {
+      takes: [{ type: 'plug.do', payload }],
+      sends: [
+        { type: 'plug.changed', payload, isTopic: true },
+        { type: 'plug.notice', payload },
+      ],
+    });
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create()
+      .ws({ plugs: [plug] })
+      .attach();
+    wsServer.mount({ controllers: [PlugSocket] });
+    testMatch.same(callEndpointTool.declared, []);
+    const central = testTool.transport();
+    hub.use(central);
+    const of = (channel: string): unknown[] =>
+      central.sent
+        .filter((s) => s.channel === channel)
+        .map((s) => {
+          const data = s.data as Record<string, unknown>;
+          return [data['role'], data['tech'], data['target'], data['method']];
+        });
+    const tech = provider.get(WsProvider).library;
+    testMatch.same(
+      of('websocket.endpoint-declared'),
+      [undefined, 'orders.one', 'plug.do', 'plug.changed'].map((m) => ['server', tech, '/ws', m]),
+    );
+    testMatch.same(
+      lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+      [],
+    );
+    // Declared before the hub, observed at the first connection and message after it.
+    await ask(open(), 'plug.do', null);
+    testMatch.same(of('websocket.endpoint-observed'), [
+      ['server', tech, '/ws', undefined],
+      ['server', tech, '/ws', 'plug.do'],
+    ]);
+  });
+
+  test('[websocket-t232] a server that closed before the hub came gives nothing to read, and warns of nothing', async () => {
+    const lines = logger.$testCapture();
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().attach();
+    wsServer.mount({ controllers: [PlugSocket] });
+    await wsServer.close();
+    const central = testTool.transport();
+    hub.use(central);
+    testMatch.same(central.sent, []);
+    testMatch.same(callEndpointTool.declared, []);
+    testMatch.same(
+      lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+      [],
+    );
+  });
+
+  test('[websocket-t233] without a transport of the hub nothing is kept, also when the hub starts and messages come', async () => {
+    const lines = logger.$testCapture();
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create()
+      .ws({ plugs: [new RecordingPlug(['plug.do'])] })
+      .attach();
+    wsServer.mount({ controllers: [PlugSocket] });
+    await hub.start();
+    await ask(open(), 'plug.do', null);
+    testMatch.same(callEndpointTool.declared, []);
+    testMatch.same(
+      lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+      [],
+    );
   });
 
   test('[websocket-t119] a plug gets its messages before isAuthRequired, the connection’s request, and delivers to a room', async () => {
