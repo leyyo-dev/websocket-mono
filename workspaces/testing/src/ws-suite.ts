@@ -247,7 +247,7 @@ export function wsSuite(
 
   beforeAll(async () => {
     const http = attachHttp({ port: 0, host: '127.0.0.1', contextPath: 'suite' });
-    attach({ path: '/ws', allowedOrigins: [APP], pingIntervalMs: 1_000 });
+    attach({ path: '/ws', allowedOrigins: [APP], pingIntervalMs: 1_000, isAuthRequired: false });
     httpServer.mount({ controllers: [] });
     // The language enricher of the application runs for every message, a type without a handler too.
     wsServer.mount({

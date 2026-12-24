@@ -157,10 +157,12 @@ WsLibProvider.create().ws({ path: '/ws', isAuthRequired: true, authTimeoutMs: 5_
 - Only the headers of `credentialHeaders` (default `authorization`) are taken from the message.
 
 **Why it is shaped this way.** The base package does not depend on `@leyyo/security`; the
-application puts its middleware on the handler. Both settings are off by default
-(`WS_IS_AUTH_REQUIRED`, `WS_AUTH_TIMEOUT_MS`), because not every service authenticates its
-sockets; either one without an `@OnAuthenticate` handler fails at mount
-(`leyyo.websocket.no-authenticate`).
+application puts its middleware on the handler. Authentication is required by default, with a
+deadline of 10 s (since 2026-12-25, nvl-1075; before, both were off): a server that verifies an
+`auth` message should not serve the connections that never send one. A server with no
+`@OnAuthenticate` handler does not authenticate its sockets and stays public unless a setting
+states the requirement, which then fails at mount (`leyyo.websocket.no-authenticate`); anonymous
+connections next to an `@OnAuthenticate` handler are stated with `isAuthRequired: false`.
 
 **websocket-u18**
 

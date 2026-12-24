@@ -30,9 +30,13 @@ export const closeCodeCheck: CloseCodeCheck = new CloseCodeCheckImpl();
  * isAuthRequired })` of the setup wins over it.
  *
  * - `WS_AUTH_TIMEOUT_MS`: how long a connection has to authenticate with an `auth` message before
- *   it is closed (1008); `0` (the default) waits without end.
+ *   it is closed (1008); 10 000 by default, `0` waits without end.
  * - `WS_IS_AUTH_REQUIRED`: whether a connection that has not authenticated is refused every
- *   message but `auth` and `ping` and gets no sends, broadcasts or room messages; off by default.
+ *   message but `auth` and `ping` and gets no sends, broadcasts or room messages; on by default.
+ *   A server with no `@OnAuthenticate` handler has nothing to authenticate with: while neither
+ *   this key, `WS_AUTH_TIMEOUT_MS` nor the setup states it, such a server is public (no
+ *   requirement, no deadline); a stated one without a handler stops the start
+ *   (`leyyo.websocket.no-authenticate`).
  * - `WS_AUTH_CLOSE_CODE`: the close code of a connection closed for its credentials (the auth
  *   deadline, the expiry of its token, and a call of `@leyyo/websocket-live` before it
  *   authenticated); 1008 (policy violation) by default, or a code of the application's range
@@ -52,9 +56,9 @@ export const closeCodeCheck: CloseCodeCheck = new CloseCodeCheckImpl();
 })
 export class WsConfig {
   @Field('leyyo.core.Integer')
-  authTimeoutMs = 0;
+  authTimeoutMs = 10_000;
   @Field('boolean')
-  isAuthRequired = false;
+  isAuthRequired = true;
   @Field('leyyo.core.Integer')
   authCloseCode = 1008;
   @Field('boolean')

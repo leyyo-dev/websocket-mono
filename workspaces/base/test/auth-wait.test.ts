@@ -321,7 +321,7 @@ describe('messages behind a pending auth', () => {
 
   test('[websocket-t238] a plug’s message and, without isAuthRequired, a handler’s message wait for a pending auth too and run with its credentials; of two auths running at once the first that passes ends the wait', async () => {
     const plug = new SeeingPlug();
-    start({ plugs: [plug] });
+    start({ plugs: [plug], isAuthRequired: false });
     const client = open();
     // Not required and no auth pending: served as ever, without credentials.
     testMatch.same(await send(client, 'r0', 'credentials.read'), { data: 'none' });

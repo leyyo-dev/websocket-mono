@@ -521,7 +521,7 @@ describe('authentication settings', () => {
     config.$testReset();
   });
 
-  test('[websocket-t75] off by default; the environment sets them; the setup wins over it', () => {
+  test('[websocket-t75] on by default with a 10 s deadline; the environment sets them; the setup wins over it', () => {
     assert.throws(
       () => FakeWsProvider.create('bad').ws({ authTimeoutMs: -1 }).attach(),
       testMatch.error({ code: 'leyyo.websocket.invalid-auth-timeout' }),
@@ -531,16 +531,48 @@ describe('authentication settings', () => {
       testMatch.error({ code: 'leyyo.websocket.invalid-auth-timeout' }),
     );
     const plain = FakeWsProvider.create('plain').attach();
-    testMatch.like(plain, { authTimeoutMs: 0, isAuthRequired: false });
+    testMatch.like(plain, { authTimeoutMs: 10_000, isAuthRequired: true, isAuthStated: false });
     config.load({
-      sources: [testTool.source({ WS_AUTH_TIMEOUT_MS: '5000', WS_IS_AUTH_REQUIRED: 'true' })],
+      sources: [testTool.source({ WS_AUTH_TIMEOUT_MS: '5000', WS_IS_AUTH_REQUIRED: 'false' })],
     });
-    testMatch.like(plain, { authTimeoutMs: 5_000, isAuthRequired: true });
+    testMatch.like(plain, { authTimeoutMs: 5_000, isAuthRequired: false, isAuthStated: true });
     provider.$testClear('ws');
     const own = FakeWsProvider.create('own')
       .ws({ authTimeoutMs: 0, isAuthRequired: false })
       .attach();
-    testMatch.like(own, { authTimeoutMs: 0, isAuthRequired: false });
+    testMatch.like(own, { authTimeoutMs: 0, isAuthRequired: false, isAuthStated: true });
+  });
+
+  test('[websocket-t258] with an @OnAuthenticate handler and no setting, a connection must authenticate first', async () => {
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().attach();
+    wsServer.mount({ controllers: [OrderSocket, AuthSocket] });
+    const session = wsServer.open(
+      { send: () => undefined, close: () => undefined },
+      { path: '/ws', query: {}, headers: {} },
+    );
+    const ask = (type: string, data?: unknown): Promise<WsAnswer> =>
+      new Promise<WsAnswer>((resolve) => {
+        session.receive({ type, data, answer: resolve });
+      });
+    testMatch.like(await ask('orders.create'), {
+      error: { name: 'leyyo.websocket.UnauthenticatedConnectionError' },
+    });
+    await ask('auth', { authorization: 'Bearer x' });
+    testMatch.like(await ask('orders.create'), { data: 'created' });
+    session.closed(1000, '');
+  });
+
+  test('[websocket-t259] a server without an @OnAuthenticate handler is public unless the environment states the requirement', () => {
+    MemoryHttpProvider.create().attach();
+    FakeWsProvider.create().attach();
+    assert.ok(wsServer.mount({ controllers: [OrderSocket] }) !== undefined);
+    wsServer.$testReset();
+    config.load({ sources: [testTool.source({ WS_IS_AUTH_REQUIRED: 'true' })] });
+    assert.throws(
+      () => wsServer.mount({ controllers: [OrderSocket] }),
+      testMatch.error({ code: 'leyyo.websocket.no-authenticate' }),
+    );
   });
 
   test('[websocket-t76] the required mode or a deadline needs an @OnAuthenticate handler', () => {
@@ -607,7 +639,7 @@ describe('credentials', () => {
 
   test('[websocket-t184] credentials in the URL never authenticate a connection; only the auth message does', async () => {
     MemoryHttpProvider.create().attach();
-    FakeWsProvider.create().attach();
+    FakeWsProvider.create().ws({ isAuthRequired: false }).attach();
     wsServer.mount({ controllers: [CredentialSocket] });
     const session = wsServer.open(
       { send: () => undefined, close: () => undefined },

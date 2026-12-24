@@ -138,7 +138,8 @@ export interface WsOptions {
   /**
    * How long a connection has to authenticate with an `auth` message (verified by the
    * `@OnAuthenticate` handlers) before it is closed (1008, policy violation); `0` waits without
-   * end. `WS_AUTH_TIMEOUT_MS`, `0` by default; this option wins over it.
+   * end. `WS_AUTH_TIMEOUT_MS`, 10 000 by default; this option wins over it. A server without an
+   * `@OnAuthenticate` handler has no deadline unless it is stated (see `isAuthRequired`).
    */
   readonly authTimeoutMs?: number;
   /**
@@ -147,7 +148,9 @@ export interface WsOptions {
    * `UnauthenticatedConnectionError` (401) and no send, broadcast or room message reaches it.
    * A message that comes while an `auth` is being verified waits for it instead
    * (`maxAuthWaitMessages`).
-   * `WS_IS_AUTH_REQUIRED`, off by default; this option wins over it.
+   * `WS_IS_AUTH_REQUIRED`, on by default; this option wins over it. A server with no
+   * `@OnAuthenticate` handler is public while neither this option, `authTimeoutMs` nor their keys
+   * state otherwise; stated without a handler, the start stops (`leyyo.websocket.no-authenticate`).
    */
   readonly isAuthRequired?: boolean;
   /**
@@ -446,18 +449,45 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
 
   /**
    * How long a connection has to authenticate: the setup's `authTimeoutMs`, else
-   * `WS_AUTH_TIMEOUT_MS`, else `0` (without end).
+   * `WS_AUTH_TIMEOUT_MS` when a source fills it, else 10 000 while authentication is required and
+   * `0` (without end) while it is not.
    */
   get authTimeoutMs(): number {
-    return this._authTimeoutMs ?? (config.isLoaded ? config.get(WsConfig).authTimeoutMs : 0);
+    if (this._authTimeoutMs !== undefined) {
+      return this._authTimeoutMs;
+    }
+    if (this._isFilled('WS_AUTH_TIMEOUT_MS')) {
+      return config.get(WsConfig).authTimeoutMs;
+    }
+    return this.isAuthRequired ? 10_000 : 0;
   }
 
   /**
    * Whether a connection must authenticate before anything else: the setup's `isAuthRequired`,
-   * else `WS_IS_AUTH_REQUIRED`, else off.
+   * else `WS_IS_AUTH_REQUIRED`, else on.
    */
   get isAuthRequired(): boolean {
-    return this._isAuthRequired ?? (config.isLoaded && config.get(WsConfig).isAuthRequired);
+    return this._isAuthRequired ?? (config.isLoaded ? config.get(WsConfig).isAuthRequired : true);
+  }
+
+  /**
+   * Whether the authentication is stated rather than left to its defaults: the setup gives
+   * `isAuthRequired` or `authTimeoutMs`, or a source fills `WS_IS_AUTH_REQUIRED` or
+   * `WS_AUTH_TIMEOUT_MS`. A server without an `@OnAuthenticate` handler is public only while it is
+   * not.
+   */
+  get isAuthStated(): boolean {
+    return (
+      this._isAuthRequired !== undefined ||
+      this._authTimeoutMs !== undefined ||
+      this._isFilled('WS_IS_AUTH_REQUIRED') ||
+      this._isFilled('WS_AUTH_TIMEOUT_MS')
+    );
+  }
+
+  /** Whether a config source gave `key` a value (not its default). */
+  private _isFilled(key: string): boolean {
+    return config.isLoaded && config.report().some((r) => r.key === key && r.status === 'filled');
   }
 
   /**

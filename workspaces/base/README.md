@@ -322,9 +322,18 @@ connection closed for its credentials:
 
 | Option           | Environment           | Default | Meaning                                                                                                                                                                                                     |
 | ---------------- | --------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isAuthRequired` | `WS_IS_AUTH_REQUIRED` | off     | until the connection authenticated, every message but `auth` and `ping` is answered with `UnauthenticatedConnectionError` (401), and no send, broadcast or room message reaches it                          |
-| `authTimeoutMs`  | `WS_AUTH_TIMEOUT_MS`  | `0`     | a connection that has not authenticated within it is closed (`authCloseCode`); `0` waits without end                                                                                                        |
+| `isAuthRequired` | `WS_IS_AUTH_REQUIRED` | on      | until the connection authenticated, every message but `auth` and `ping` is answered with `UnauthenticatedConnectionError` (401), and no send, broadcast or room message reaches it                          |
+| `authTimeoutMs`  | `WS_AUTH_TIMEOUT_MS`  | 10 000  | a connection that has not authenticated within it is closed (`authCloseCode`); `0` waits without end                                                                                                        |
 | `authCloseCode`  | `WS_AUTH_CLOSE_CODE`  | `1008`  | the close code of the auth deadline, the token's expiry and Live's call before `auth`: 1008, or 3000-4999 (4401) so clients tell a token problem from any other close; opt-in. Socket.IO has no close codes |
+
+**Behaviour change (2026-12-25, nvl-1075):** a connection must authenticate by default. While
+neither the setup nor `WS_IS_AUTH_REQUIRED` / `WS_AUTH_TIMEOUT_MS` says otherwise, a server with
+an `@OnAuthenticate` handler refuses every message but `auth` and `ping` until it passes and closes
+a connection that has not authenticated within 10 s; before, both were off. A server with no
+`@OnAuthenticate` handler has nothing to authenticate with and stays public; stated without one,
+the start stops (`leyyo.websocket.no-authenticate`). A server that serves anonymous connections on
+purpose next to an `@OnAuthenticate` handler states it: `.ws({ isAuthRequired: false })` or
+`WS_IS_AUTH_REQUIRED=false` (then without a deadline unless `authTimeoutMs` is given).
 
 The bounds of the messages that wait for a pending `auth` are options of `.ws(...)` only, like
 the other limits of a connection:

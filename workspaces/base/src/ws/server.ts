@@ -777,8 +777,10 @@ class WsServerImpl implements WsServer {
         this._messages.set(type, { lazy: declared, observe: noop });
       }
     }
-    this._isAuthRequired = ws.isAuthRequired;
-    this._authTimeoutMs = ws.authTimeoutMs;
+    // Required by default; a server with nothing to authenticate with is public unless stated.
+    const isPublic = this._authenticates.length === 0 && !ws.isAuthStated;
+    this._isAuthRequired = !isPublic && ws.isAuthRequired;
+    this._authTimeoutMs = isPublic ? 0 : ws.authTimeoutMs;
     this._maxAuthWaitMessages = ws.maxAuthWaitMessages;
     this._maxAuthWaitBytes = ws.maxAuthWaitBytes;
     if ((this._isAuthRequired || this._authTimeoutMs > 0) && this._authenticates.length === 0) {
