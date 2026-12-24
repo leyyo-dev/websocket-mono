@@ -689,7 +689,9 @@ transport comes, so no `leyyo.core.hub.endpoints.early` warning names the server
 (websocket-t231 … websocket-t233). The source and the mount share one builder (`_endpointsOf`),
 over the path, the mounted types and the plugs the server keeps to route its messages; no list
 is kept only for it. A server that closed gives nothing. Taken by the session that works the
-todo, not by the user yet.
+todo, not by the user yet. Tested over a real port with both libraries and lazy controllers
+(websocket-t240 with ws, websocket-t241 with Socket.IO, 2026-12-24, common-2069): the types of a
+controller of `wsServer.lazy` or `@Lazy()` are told once with the others, without loading its class.
 
 ## Tests
 

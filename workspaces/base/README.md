@@ -664,3 +664,4 @@ Without a transport of the hub for the area `calls` (or the default) nothing is 
 (2026-12-23). A hub attached after the mount still learns them: the server is the source of
 `('websocket', 'server')` (`callEndpointTool.registerSource`, `@leyyo/core` 2.0.271), read once
 when the transport comes, so no `leyyo.core.hub.endpoints.early` warning names the server.
+The types of lazy controllers are among them, and reading them loads no class.

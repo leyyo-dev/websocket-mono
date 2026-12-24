@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-24)
+
+a hub used late with lazy controllers, tested on ws and Socket.IO (websocket-t240, websocket-t241)
+
 ## 2.0.33 (2026-12-17)
 
 Refuse the upgrade with 401 when credentials do not pass

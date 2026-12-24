@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.25 (2026-12-24)
+
+a hub used late with lazy controllers, tested on ws and Socket.IO (websocket-t240, websocket-t241)
+
 ## 2.0.24 (2026-12-23)
 
 websocket-socketio: long polling as an opt-in transport, through the raw path of the HTTP server (websocket-3)
