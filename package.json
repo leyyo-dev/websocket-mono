@@ -55,6 +55,7 @@
     "@leyyo/build": "^2.0.68",
     "@leyyo/cli-eslint": "^2.0.53",
     "@leyyo/cli-ts": "^2.0.47",
+    "@leyyo/test": "^2.0.43",
     "@types/node": "^26.6.5",
     "@vitest/coverage-v8": "^5.0.5",
     "@vitest/eslint-plugin": "^1.6.28",

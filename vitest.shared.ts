@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { transform } from 'esbuild';
-import { defaultServerConditions, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
+import { vitestConditions } from '@leyyo/test/vitest';
 import { defineConfig, type ViteUserConfig } from 'vitest/config';
 
 // Vite 8's Oxc transformer only transforms legacy (experimentalDecorators) decorators; it leaves
@@ -40,10 +41,9 @@ interface LeyyoTestFiles {
  */
 export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defineConfig> {
   return defineConfig(({ mode }): ViteUserConfig => {
-    const conditions =
-      mode === 'dist'
-        ? [...defaultServerConditions]
-        : ['@leyyo/websocket-mono', ...defaultServerConditions];
+    // Vite's server conditions without `module`, with Node's `module-sync`, the repository's source
+    // first (@leyyo/test).
+    const conditions = vitestConditions.of(mode, '@leyyo/websocket-mono');
     return {
       oxc: false,
       plugins: [tc39Decorators],
