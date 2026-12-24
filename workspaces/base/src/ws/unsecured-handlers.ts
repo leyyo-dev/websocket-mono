@@ -88,6 +88,7 @@ class UnsecuredHandlersImpl implements UnsecuredHandlers {
       fix: `Put a security decorator of @leyyo/security on ${where} or its controller (or add one for the app, or require connections to authenticate), or @Public() when the message is open on purpose.`,
     };
     const target = { cls, member };
+    // eslint-disable-next-line leyyo/developer-warning-key -- the literal above, also used to read its suppression
     developerWarnings.warn(key, message, params, target);
     if (
       suppressions.reasonOf(key, target) !== undefined ||
