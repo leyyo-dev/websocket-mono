@@ -49,7 +49,7 @@ function checkTypes(types: readonly string[], field: 'types' | 'sends'): void {
 }
 
 const apiDef = builtin('leyyo.websocket.WsApi', () =>
-  registry.define<WsApiSpec>({
+  registry.define<WsApiSpec, 'class'>({
     fqn: 'leyyo.websocket.WsApi',
     targets: ['class'],
     contexts: ['ws'],
