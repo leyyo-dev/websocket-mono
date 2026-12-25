@@ -58,7 +58,6 @@ import {
   testResets,
   type StopWork,
 } from '@leyyo/core';
-import { classOrigin } from './class-origin.ts';
 import { wsErrorFilters } from './error-filters.ts';
 import { ClientGoneError, HttpServerProvider } from '@leyyo/server';
 import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
@@ -226,16 +225,7 @@ const disconnectDef = builtin('leyyo.websocket.OnDisconnect', () =>
 );
 
 /** A class whose methods take WebSocket messages (`@OnMessage`). Controllers are injectable. */
-export const WsController = controllerDef.factory(() => {
-  const decorate = controllerDef.decorate();
-  const decorateFrom: typeof decorate = (value, context) => {
-    if (typeof value === 'function') {
-      classOrigin.record(value, decorateFrom);
-    }
-    decorate(value, context);
-  };
-  return decorateFrom;
-});
+export const WsController = controllerDef.factory(() => controllerDef.decorate());
 
 /** Takes the messages of a type, e.g. `@OnMessage('orders.create')`; its result is the answer. */
 export const OnMessage = messageDef.factory((type: string) => messageDef.decorate(type));

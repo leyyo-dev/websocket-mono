@@ -457,15 +457,12 @@ a handler is closed: its messages are answered with a developer error
 a message without `id`) and the log names it. `WS_SHOULD_CLOSE_UNSECURED_HANDLERS=false` (on by
 default) keeps it open there too, with the warning only;
 `@Suppress('leyyo.websocket.handler.unsecured', reason)` on the handler silences the warning and
-keeps it open. The controllers of Leyyo's packages are not checked; the
-`@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` handlers are not either.
+keeps it open. The
+`@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` handlers are not checked.
 
-**Behaviour change (2026-12-25):** Leyyo's own controller is told by its package, the
-package.json named `@leyyo/...` above the file that writes
-`@WsController`, no longer by its name alone: one of the application whose FQN starts with `leyyo.` is
-checked as any other, so it is closed in production without security or `@Public` (websocket-t255, websocket-t256).
-When the file cannot be told or is one bundle of the application, it counts as the application's
-(websocket-t257).
+**Behaviour change (2026-12-25):** the check asks every controller, whatever its name or its file: a class whose
+FQN starts with `leyyo.` was left out before, so one of the application passed unchecked (websocket-t255). No
+package of Leyyo ships a controller that needs the exception.
 
 `isAuthRequired` alone secures nothing: an `@OnAuthenticate` handler that checks nothing lets every
 connection in. When none of them has a security decorator, the server starts with the developer

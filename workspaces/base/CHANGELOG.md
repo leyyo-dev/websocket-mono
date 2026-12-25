@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.59 (2026-12-25)
+
+the check of unsecured handlers asks every class, whatever its name or its file; the exception for leyyo.* is gone
+
 ## 2.0.58 (2026-12-25)
 
 websocket: rooms, streams and sign-in hold; outgoing calls end with the call

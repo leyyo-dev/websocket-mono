@@ -13,7 +13,6 @@ import {
   WarningSettings,
 } from '@leyyo/core';
 import { WsConfig } from '../config/ws.config.ts';
-import { classOrigin } from './class-origin.ts';
 
 /** An `@OnMessage` handler as `unsecuredHandlers.check` looks at it. */
 interface CheckedHandler {
@@ -44,15 +43,14 @@ const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
  * `@OnAuthenticate`, a secured `@OnConnect`), is a
  * `DeveloperWarning` (`leyyo.websocket.handler.unsecured`), also written to `.TODO.md` on a
  * developer machine. In production and staging it is closed too: its messages are answered with a
- * developer error. The handlers of Leyyo's own controllers (`classOrigin`) are not
- * checked. `@Suppress(key, reason)` on the controller or the handler, or `suppress` of
+ * developer error. `@Suppress(key, reason)` on the controller or the handler, or `suppress` of
  * `WarningSettings`, silences the warning and keeps the handler open.
  */
 interface UnsecuredHandlers {
   /**
    * Checks a handler and warns when it has no security.
    * @returns The developer error to close it with; `undefined` when it runs (it has security, is
-   * `@Public`, is Leyyo's own, the warning is silenced, or `shouldClose` is off).
+   * `@Public`, the warning is silenced, or `shouldClose` is off).
    */
   check(handler: CheckedHandler): DeveloperError | undefined;
   /**
@@ -82,9 +80,6 @@ class UnsecuredHandlersImpl implements UnsecuredHandlers {
     }
     const opens = registry.decoratorsOf(cls, { tags: ['opens-security'] });
     if (opens.some((e) => e.member === undefined || e.member === member)) {
-      return undefined;
-    }
-    if (classOrigin.isOfLeyyo(cls)) {
       return undefined;
     }
     const where = `${cls.name}.${member}`;

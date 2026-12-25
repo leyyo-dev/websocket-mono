@@ -85,7 +85,7 @@ const frames: { type: string; data: unknown }[] = [];
 /** Mounts the controllers under `env` and opens a connection. */
 async function serve(
   env: Record<string, string>,
-  controllers: (new () => unknown)[] = [ShopSocket, StockSocket, ProbeSocket],
+  controllers: (new () => unknown)[] = [ShopSocket, StockSocket],
 ): Promise<WsSession> {
   await wsServer.close();
   wsServer.$testReset();
@@ -145,7 +145,7 @@ describe('handlers without security', () => {
     }
   });
 
-  test('[websocket-t108] in production and staging it is answered with a developer error, an error frame too; security, @Public and a Leyyo controller keep it open', async () => {
+  test('[websocket-t108] in production and staging it is answered with a developer error, an error frame too; security and @Public keep it open', async () => {
     for (const env of [{ DEPLOY_ENV: 'production' }, { NODE_ENV: 'staging' }]) {
       const session = await serve(env);
       const refused = await ask(session, 'shop.open');
@@ -159,7 +159,6 @@ describe('handlers without security', () => {
       testMatch.like(frames[0], { type: 'error', data: { name: HIDDEN_ERROR_NAME } });
       testMatch.same(await ask(session, 'shop.secured'), { data: 'secured' });
       testMatch.same(await ask(session, 'stock.list'), { data: 'stock' });
-      testMatch.same(await ask(session, 'probe.check'), { data: 'ok' });
     }
   });
 
@@ -173,12 +172,12 @@ describe('handlers without security', () => {
     testMatch.same(await ask(session, 'shop.open'), { data: 'open' });
   });
 
-  test('[websocket-t255] a controller of the application named leyyo.* is checked too; one of a package is not', async () => {
+  test('[websocket-t255] a controller named leyyo.* is checked as any other, one below a package.json of Leyyo too', async () => {
     const targets = warned();
     const session = await serve({ DEPLOY_ENV: 'production' }, [NamedSocket, ProbeSocket]);
-    testMatch.same(targets(), ['NamedSocket.open']);
+    testMatch.same(targets(), ['NamedSocket.open', 'ProbeSocket.check']);
     assert.ok('error' in (await ask(session, 'named.open')));
-    testMatch.same(await ask(session, 'probe.check'), { data: 'ok' });
+    assert.ok('error' in (await ask(session, 'probe.check')));
   });
 });
 
