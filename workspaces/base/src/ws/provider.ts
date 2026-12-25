@@ -171,6 +171,18 @@ export interface WsOptions {
    */
   readonly isBaggageTrusted?: boolean;
   /**
+   * The connections this pod may have open at once; none by default. An upgrade beyond it is
+   * refused with 503 (`WsServerFullError`), so the client tries again, on another pod perhaps.
+   */
+  readonly maxConnections?: number;
+  /**
+   * The connections one address (`peer` of the handshake: the socket's, no header's) may have
+   * open on this pod at once; none by default. An upgrade beyond it is refused with 429
+   * (`PeerConnectionsFullError`). Behind a proxy or a gateway every client has its address: leave
+   * it out there and limit at the proxy.
+   */
+  readonly maxConnectionsPerPeer?: number;
+  /**
    * The messages of one connection whose handlers run at the same time; 32 by default. A message
    * beyond it closes the connection (1008, policy violation).
    */
@@ -354,6 +366,10 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
    * `undefined` leaves it to `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`.
    */
   readonly isBaggageTrusted: boolean | undefined;
+  /** The connections this pod may have open at once; `undefined` for no limit. */
+  readonly maxConnections: number | undefined;
+  /** The connections one address may have open on this pod; `undefined` for no limit. */
+  readonly maxConnectionsPerPeer: number | undefined;
   /** The messages of one connection whose handlers run at the same time. */
   readonly maxMessagesInFlight: number;
   /** The messages of one connection that may wait for its pending `auth`. */
@@ -376,7 +392,8 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
   /**
    * Takes the technology, the name and the options every WebSocket server shares.
    * @throws {DeveloperError} `leyyo.websocket.invalid-path`, `leyyo.websocket.invalid-auth-timeout`,
-   * `leyyo.websocket.invalid-auth-close-code`, `leyyo.websocket.invalid-auth-wait`.
+   * `leyyo.websocket.invalid-auth-close-code`, `leyyo.websocket.invalid-auth-wait`,
+   * `leyyo.websocket.invalid-connection-limit`.
    */
   protected constructor(tech: string, name: string | undefined, options: WsOptions = {}) {
     super(tech, name);
@@ -428,6 +445,11 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
     this.relay = options.relay;
     this.plugs = [...(options.plugs ?? [])];
     this.isBaggageTrusted = options.isBaggageTrusted;
+    this.maxConnections = this._limitOf('maxConnections', options.maxConnections);
+    this.maxConnectionsPerPeer = this._limitOf(
+      'maxConnectionsPerPeer',
+      options.maxConnectionsPerPeer,
+    );
     this.maxMessagesInFlight = options.maxMessagesInFlight ?? 32;
     this.maxAuthWaitMessages = this._authWaitOf(
       'maxAuthWaitMessages',
@@ -529,6 +551,26 @@ export abstract class WsProvider<N = unknown> extends Provider<N> {
       );
     }
     return { limit: rate.limit, windowMs: rate.windowMs };
+  }
+
+  /**
+   * A limit of the open connections, checked; `undefined` without one.
+   * @throws {DeveloperError} `leyyo.websocket.invalid-connection-limit`.
+   */
+  private _limitOf(option: string, value: number | undefined): number | undefined {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) {
+      throw new DeveloperError(
+        'leyyo.websocket.invalid-connection-limit',
+        `${option} is a whole number, 1 or more, not ${String(value)}`,
+        {
+          option,
+          value,
+          hint: 'An upgrade beyond the limit is refused (503 for maxConnections, 429 for maxConnectionsPerPeer); a server that takes none is one without a provider.',
+          fix: `Give a whole number: WsLibProvider.create().ws({ ${option}: 1_000 }).attach(), or leave it out for no limit.`,
+        },
+      );
+    }
+    return value;
   }
 
   /**

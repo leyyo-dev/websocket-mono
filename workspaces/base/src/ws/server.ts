@@ -21,6 +21,7 @@ import {
   correlation,
   defineEndpoint,
   DeveloperError,
+  developerWarnings,
   defineHost,
   errorHeaders,
   errorTexts,
@@ -57,13 +58,16 @@ import {
   testResets,
   type StopWork,
 } from '@leyyo/core';
+import { classOrigin } from './class-origin.ts';
 import { wsErrorFilters } from './error-filters.ts';
-import { HttpServerProvider } from '@leyyo/server';
+import { ClientGoneError, HttpServerProvider } from '@leyyo/server';
 import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
 import { wsCall } from './ws-call.ctx.ts';
 import { InvalidCredentialsMessageError } from './errors/invalid-credentials-message.error.ts';
 import { MessageNotFoundError } from './errors/message-not-found.error.ts';
 import { AuthWaitFullError } from './errors/auth-wait-full.error.ts';
+import { PeerConnectionsFullError } from './errors/peer-connections-full.error.ts';
+import { WsServerFullError } from './errors/ws-server-full.error.ts';
 import { UnauthenticatedConnectionError } from './errors/unauthenticated-connection.error.ts';
 import { WsRelayUnavailableError } from './errors/ws-relay-unavailable.error.ts';
 import { WsServerUnavailableError } from './errors/ws-server-unavailable.error.ts';
@@ -222,7 +226,16 @@ const disconnectDef = builtin('leyyo.websocket.OnDisconnect', () =>
 );
 
 /** A class whose methods take WebSocket messages (`@OnMessage`). Controllers are injectable. */
-export const WsController = controllerDef.factory(() => controllerDef.decorate());
+export const WsController = controllerDef.factory(() => {
+  const decorate = controllerDef.decorate();
+  const decorateFrom: typeof decorate = (value, context) => {
+    if (typeof value === 'function') {
+      classOrigin.record(value, decorateFrom);
+    }
+    decorate(value, context);
+  };
+  return decorateFrom;
+});
 
 /** Takes the messages of a type, e.g. `@OnMessage('orders.create')`; its result is the answer. */
 export const OnMessage = messageDef.factory((type: string) => messageDef.decorate(type));
@@ -349,7 +362,16 @@ interface AuthWait {
 }
 
 /** A connection with what the server keeps of it. */
+/** A handler or a plug that works for a connection: told when the client goes away. */
+interface RunningCall {
+  abort(reason: BaseError): void;
+}
+
 class Connection implements WsConnection {
+  /** What runs for it now: its calls end when the client goes away. */
+  private readonly _calls = new Set<RunningCall>();
+  /** Why its calls end, once the client went away. */
+  private _goneError: ClientGoneError | undefined;
   readonly rooms = new Set<string>();
   /** Settles once the connect handlers ran; `false` when one failed. */
   ready: Promise<boolean> = Promise.resolve(true);
@@ -357,6 +379,11 @@ class Connection implements WsConnection {
   isReady = false;
   /** Whether the socket closed: it never joins a room again. */
   isClosed = false;
+  /**
+   * Whether this side closed it: no message is taken any more, though the socket still delivers
+   * what the client sends until its close handshake ends (up to 30 s with `ws`).
+   */
+  isClosing = false;
   /** Whether an `auth` message passed the `@OnAuthenticate` handlers. */
   isAuthenticated = false;
   /**
@@ -405,7 +432,31 @@ class Connection implements WsConnection {
   }
 
   close(code?: number, reason?: string): void {
+    this.isClosing = true;
     this.socket.close(code, reason);
+  }
+
+  /** Tells `call` when the client goes away, at once when it did; `release` ends it. */
+  follow(call: RunningCall): void {
+    if (this._goneError === undefined) {
+      this._calls.add(call);
+    } else {
+      call.abort(this._goneError);
+    }
+  }
+
+  /** `call` ended: nothing reaches it any more. */
+  release(call: RunningCall): void {
+    this._calls.delete(call);
+  }
+
+  /** The client went away: ends the outgoing calls of what runs for it. */
+  abandon(): void {
+    this._goneError = new ClientGoneError();
+    for (const call of this._calls) {
+      call.abort(this._goneError);
+    }
+    this._calls.clear();
   }
 
   join(room: string): void {
@@ -525,6 +576,10 @@ export interface WsServer extends WsSessions {
   $testReset(): void;
 }
 
+/** Whether a handler runs a security middleware. */
+const isSecured = (plan: Pick<HandlerPlan, 'middleware'>): boolean =>
+  plan.middleware.some((m) => m.def.tags.includes('security'));
+
 class WsServerImpl implements WsServer {
   private _provider: WsProvider | undefined;
   private _removeUpgrades: (() => void) | undefined;
@@ -538,6 +593,11 @@ class WsServerImpl implements WsServer {
   private _disconnects: HandlerPlan[] = [];
   /** Whether a connection must authenticate before anything else (`isAuthRequired`). */
   private _isAuthRequired = false;
+  /**
+   * Whether handlers are secured one by one while a connection that never authenticated gets the
+   * broadcasts too; the first broadcast warns of it, once.
+   */
+  private _isBroadcastOpen = false;
   /** How long a connection has to authenticate; `0` without end (`authTimeoutMs`). */
   private _authTimeoutMs = 0;
   /** The messages of one connection that may wait for its pending `auth` (`maxAuthWaitMessages`). */
@@ -545,6 +605,8 @@ class WsServerImpl implements WsServer {
   /** The bytes of data they may hold together (`maxAuthWaitBytes`). */
   private _maxAuthWaitBytes = 1_048_576;
   private _connections = new Map<string, Connection>();
+  /** The open connections of each address (`peer`), counted for `maxConnectionsPerPeer`. */
+  private _peers = new Map<string, number>();
   private _rooms = new Rooms<Connection>();
   /** The relay that was started, until the server closes. */
   private _relay: WsRelay | undefined;
@@ -720,6 +782,7 @@ class WsServerImpl implements WsServer {
     const compile = { ...options, joinScope: true };
     this._pipeline = options.pipeline ?? pipeline;
     const where = new Map<string, string>();
+    const authHandlers: { readonly cls: AnyClass; readonly member: string }[] = [];
     const handlers: { readonly type: string; readonly cls: AnyClass; readonly member: string }[] =
       [];
     for (const cls of controllers) {
@@ -751,6 +814,7 @@ class WsServerImpl implements WsServer {
       }
       for (const entry of registry.decoratorsOf(cls, { def: authenticateDef })) {
         this._authenticates.push(compileHandler(cls, entry.member ?? '', compile));
+        authHandlers.push({ cls, member: entry.member ?? '' });
       }
       for (const entry of registry.decoratorsOf(cls, { def: disconnectDef })) {
         this._disconnects.push(compileHandler(cls, entry.member ?? '', compile));
@@ -796,10 +860,18 @@ class WsServerImpl implements WsServer {
         },
       );
     }
-    // Connections that must authenticate, or are authenticated as they open, secure every message.
+    // Connections that are authenticated as they open, or must authenticate with a handler that
+    // checks something, secure every message.
+    const isSecuredOnOpen = this._connects.some(isSecured);
     const isConnectionSecured =
-      this._isAuthRequired ||
-      this._connects.some((p) => p.middleware.some((m) => m.def.tags.includes('security')));
+      isSecuredOnOpen ||
+      (this._isAuthRequired &&
+        (this._authenticates.some(isSecured) || unsecuredHandlers.isAuthTrusted(authHandlers)));
+    this._isBroadcastOpen =
+      !this._isAuthRequired &&
+      !isSecuredOnOpen &&
+      (this._authenticates.length > 0 ||
+        [...this._messages.values()].some((m) => m.plan !== undefined && isSecured(m.plan)));
     for (const declared of this._lazy.values()) {
       declared.isConnectionSecured = isConnectionSecured;
     }
@@ -893,6 +965,17 @@ class WsServerImpl implements WsServer {
       // Refused by `open` with 1001; no security runs for a server that is going away.
       return undefined;
     }
+    const full = this._fullFor(handshake.peer, 1);
+    if (full !== undefined) {
+      const result = toErrorResult(full);
+      if (!result.ok) {
+        return {
+          status: result.status,
+          headers: errorHeaders.of(full) ?? {},
+          body: result.body,
+        };
+      }
+    }
     for (const plan of this._connects) {
       const refused = await plan.authorize((ctx) => {
         ctx.setLocal(CALL_REQUEST, handshake);
@@ -915,6 +998,7 @@ class WsServerImpl implements WsServer {
     this._observePath();
     const connection = new Connection(randomUUID(), handshake, socket, this._rooms);
     this._connections.set(connection.id, connection);
+    this._countPeer(handshake.peer, 1);
     // The provider's name: bounded, and the same on every pod.
     const server = this._provider?.name ?? 'main';
     wsMetrics.opened(server);
@@ -940,6 +1024,10 @@ class WsServerImpl implements WsServer {
       // The server is going away: no handler of a connection that came in too late.
       connection.ready = Promise.resolve(false);
       connection.close(1001, 'going away');
+    } else if (this._fullFor(handshake.peer, 0) !== undefined) {
+      // Upgrades authorized at the same moment: the limit had room for one of them only.
+      connection.ready = Promise.resolve(false);
+      connection.close(1013, 'too many connections');
     } else {
       connection.ready = this._trackOwn(within, (own) => this._connect(connection, own));
       if (this._authTimeoutMs > 0) {
@@ -957,9 +1045,9 @@ class WsServerImpl implements WsServer {
     const rate = this._provider?.messageRate;
     return {
       receive: (message) => {
-        if (this._isClosing || connection.isExpiring) {
-          // The connection is about to be closed (1001, or its credentials expired); no handler
-          // starts any more.
+        if (this._isClosing || connection.isExpiring || connection.isClosing) {
+          // The connection is closing (1001, its credentials, a limit, a handler that closed it)
+          // or about to; no handler starts any more.
           return;
         }
         if (connection.inFlight >= maxInFlight) {
@@ -982,7 +1070,7 @@ class WsServerImpl implements WsServer {
         void this._trackOwn(within, (own) =>
           own(async () => {
             try {
-              if (await connection.ready) {
+              if ((await connection.ready) && !connection.isClosing) {
                 await this._receive(connection, message);
               }
             } finally {
@@ -1000,12 +1088,18 @@ class WsServerImpl implements WsServer {
       closed: () => {
         connection.isClosed = true;
         connection.isReady = false;
+        if (!connection.isClosing) {
+          // The client left. A close of this side (a stop: 1001) cuts no call of a handler: a deploy
+          // must not end a payment in flight.
+          connection.abandon();
+        }
         // Nothing of a closed connection is kept: its waiting messages end without an answer.
         this._releaseAuthWait(connection, 'drop');
         clearTimeout(connection.authTimer);
         clearTimeout(connection.expiryTimer);
         if (this._connections.delete(connection.id)) {
           wsMetrics.closed(server);
+          this._countPeer(handshake.peer, -1);
         }
         for (const room of connection.rooms) {
           this._rooms.remove(room, connection);
@@ -1106,6 +1200,18 @@ class WsServerImpl implements WsServer {
   }
 
   async broadcast(type: string, data: unknown): Promise<void> {
+    if (this._isBroadcastOpen) {
+      this._isBroadcastOpen = false;
+      developerWarnings.warn(
+        'leyyo.websocket.broadcast.unauthenticated',
+        `The broadcast ${type} reaches connections that never authenticated`,
+        {
+          type,
+          hint: 'The handlers of this server are secured one by one (or an auth message is verified), but nothing requires a connection to authenticate: every open connection gets every broadcast. This is said once, at the first broadcast.',
+          fix: 'Require it: .ws({ isAuthRequired: true }) or WS_IS_AUTH_REQUIRED=true, or a security decorator on an @OnConnect handler; send private data to a room the handlers join. When every broadcast is public, suppress the key in WarningSettings.',
+        },
+      );
+    }
     await this._send({ type, data });
   }
 
@@ -1214,7 +1320,9 @@ class WsServerImpl implements WsServer {
     this._authTimeoutMs = 0;
     this._maxAuthWaitMessages = 16;
     this._maxAuthWaitBytes = 1_048_576;
+    this._isBroadcastOpen = false;
     this._connections = new Map();
+    this._peers = new Map();
     this._rooms = new Rooms();
     this._relay = undefined;
     this._relayRetry?.();
@@ -1557,6 +1665,35 @@ class WsServerImpl implements WsServer {
     }
   }
 
+  /** Counts a connection of an address in (`1`) or out (`-1`). */
+  private _countPeer(peer: string | undefined, change: 1 | -1): void {
+    if (peer === undefined) {
+      return;
+    }
+    const count = (this._peers.get(peer) ?? 0) + change;
+    if (count > 0) {
+      this._peers.set(peer, count);
+    } else {
+      this._peers.delete(peer);
+    }
+  }
+
+  /** The error of the limit that `more` connections of `peer` would pass; `undefined` for none. */
+  private _fullFor(peer: string | undefined, more: 0 | 1): BaseError | undefined {
+    const { maxConnections, maxConnectionsPerPeer } = this._provider ?? {};
+    if (maxConnections !== undefined && this._connections.size + more > maxConnections) {
+      return new WsServerFullError();
+    }
+    if (
+      maxConnectionsPerPeer !== undefined &&
+      peer !== undefined &&
+      (this._peers.get(peer) ?? 0) + more > maxConnectionsPerPeer
+    ) {
+      return new PeerConnectionsFullError();
+    }
+    return undefined;
+  }
+
   /**
    * Whether sends, broadcasts and room messages reach a connection: its connect handlers passed
    * and, while the server requires it (`isAuthRequired`), it authenticated. Answers to its own
@@ -1577,7 +1714,7 @@ class WsServerImpl implements WsServer {
       for (const plan of this._connects) {
         let context: HandlerContext | undefined;
         const local = localOf(connection);
-        const result = await plan.invoke(undefined, (ctx) => {
+        const result = await this._invoke(connection, plan, undefined, (ctx) => {
           local(ctx);
           context = ctx;
         });
@@ -1595,6 +1732,30 @@ class WsServerImpl implements WsServer {
       this._expireAt(connection, expiryOf(claims));
     }
     return isOpen;
+  }
+
+  /**
+   * Runs a handler for the client of a connection: its `ctx.signal`, which its outgoing calls take,
+   * aborts with `ClientGoneError` when the client goes away before it ended.
+   */
+  private async _invoke(
+    connection: Connection,
+    plan: HandlerPlan,
+    data: unknown,
+    prepare: (ctx: HandlerContext) => void,
+  ): ReturnType<HandlerPlan['invoke']> {
+    let call: RunningCall | undefined;
+    try {
+      return await plan.invoke(data, (ctx) => {
+        call = ctx.$leyyo;
+        connection.follow(call);
+        prepare(ctx);
+      });
+    } finally {
+      if (call !== undefined) {
+        connection.release(call);
+      }
+    }
   }
 
   /** Runs the handler of a message in a context of its own, below the connection's. */
@@ -1623,15 +1784,22 @@ class WsServerImpl implements WsServer {
     if (plug !== undefined) {
       // A plug's own type: the plug decides, also for a connection that has not authenticated.
       this._plugObservers.get(message.type)?.();
-      await plug.receive({
-        type: message.type,
-        data: message.data,
-        connection,
-        isAsking: message.answer !== undefined,
-        answer: (answer) => {
-          this._answer(connection, message, answer);
-        },
-      });
+      const call = new AbortController();
+      connection.follow(call);
+      try {
+        await plug.receive({
+          type: message.type,
+          data: message.data,
+          connection,
+          isAsking: message.answer !== undefined,
+          signal: call.signal,
+          answer: (answer) => {
+            this._answer(connection, message, answer);
+          },
+        });
+      } finally {
+        connection.release(call);
+      }
       return;
     }
     const mounted = this._messages.get(message.type);
@@ -1672,7 +1840,7 @@ class WsServerImpl implements WsServer {
           wsCall.set('event', message.type);
           callHandler.set('source', message.type);
           const local = localOf(connection);
-          return handled.plan.invoke(message.data, (ctx) => {
+          return this._invoke(connection, handled.plan, message.data, (ctx) => {
             local(ctx);
             read = asl.bind(readLanguage);
           });
@@ -2106,7 +2274,7 @@ class WsServerImpl implements WsServer {
     for (const plan of this._authenticates) {
       let context: HandlerContext | undefined;
       let read = readLanguage;
-      const result = await plan.invoke(undefined, (ctx) => {
+      const result = await this._invoke(connection, plan, undefined, (ctx) => {
         local(ctx);
         context = ctx;
         read = asl.bind(readLanguage);

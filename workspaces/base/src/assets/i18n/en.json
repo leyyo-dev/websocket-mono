@@ -4,8 +4,10 @@
     "InvalidCredentialsMessageError": "The credentials cannot be taken",
     "InvalidMessageError": "The message cannot be read",
     "MessageNotFoundError": "No handler for the message {{type}}",
+    "PeerConnectionsFullError": "Too many connections are open from this address",
     "UnauthenticatedConnectionError": "The connection has not authenticated",
     "WsRelayUnavailableError": "The relay of the WebSocket server {{server}} has not started",
+    "WsServerFullError": "The WebSocket server takes no more connections now",
     "WsServerUnavailableError": "The WebSocket server {{server}} takes no connections"
   }
 }

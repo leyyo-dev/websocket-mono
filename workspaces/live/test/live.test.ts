@@ -20,7 +20,13 @@ import {
   type HubTopics,
 } from '@leyyo/core';
 import { Body, EventStream, Get, Post, Query } from '@leyyo/common-http';
-import { Controller, HTTP_REQUEST, HTTP_RESPONSE, httpServer } from '@leyyo/server';
+import {
+  ClientGoneError,
+  Controller,
+  HTTP_REQUEST,
+  HTTP_RESPONSE,
+  httpServer,
+} from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import { OnAuthenticate, WsController, wsServer } from '@leyyo/websocket';
 import { WsLibProvider } from '@leyyo/websocket-ws';
@@ -84,6 +90,19 @@ let release: () => void = () => undefined;
 
 @Controller({ path: '/users' })
 class UserController {
+  @Get('/pay')
+  @NoInput()
+  @Output('string')
+  async pay(_input: undefined, ctx: HandlerContext): Promise<string> {
+    paid = ctx.signal;
+    await new Promise<void>((resolve) => {
+      paid?.addEventListener('abort', () => {
+        resolve();
+      });
+    });
+    return 'cut';
+  }
+
   @Get('/slow')
   @NoInput()
   @Output('string')
@@ -149,6 +168,9 @@ const event = (id: string, revision: number, tenant = 't1') => ({
   revision,
   isolation: { tenant },
 });
+
+/** The signal of the route's outgoing calls, once it runs. */
+let paid: AbortSignal | undefined;
 
 describe('Live on a real port', () => {
   let url = '';
@@ -448,6 +470,36 @@ describe('Live on a real port', () => {
     });
     client.close();
     again.close();
+  });
+
+  test('[websocket-t261] a query name of the prototype of objects is a name like any other, as over HTTP', async () => {
+    const client = await open('ada.t1');
+    const dispatch = vi.spyOn(httpServer, 'dispatch');
+    await call(client, {
+      method: 'GET',
+      path: '/app/users/me?constructor=x&toString=1&toString=2&__proto__=a&__proto__=b',
+    });
+    const query = dispatch.mock.calls[0]?.[0].query ?? {};
+    dispatch.mockRestore();
+    testMatch.same(Object.entries(query), [
+      ['constructor', 'x'],
+      ['toString', ['1', '2']],
+      ['__proto__', ['a', 'b']],
+    ]);
+    assert.equal(Object.getPrototypeOf(query), Object.prototype);
+    client.close();
+  });
+
+  test('[websocket-t266] a client that goes away ends the outgoing calls of the route it called', async () => {
+    const client = await open('ada.t1');
+    client.emit({ type: 'http', id: 'pay', data: { method: 'GET', path: '/app/users/pay' } });
+    await vi.waitFor(() => {
+      assert.equal(paid?.aborted, false);
+    });
+    client.close();
+    await vi.waitFor(() => {
+      assert.ok(paid?.reason instanceof ClientGoneError);
+    });
   });
 
   test('[websocket-t133] unsubscribe leaves the topic’s room', async () => {

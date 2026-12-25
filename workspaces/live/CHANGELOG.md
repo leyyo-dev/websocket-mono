@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.17 (2026-12-25)
+
+websocket: rooms, streams and sign-in hold; outgoing calls end with the call
+
 ## 2.0.16 (2026-12-23)
 
 messages behind a pending auth wait for it, in order and bounded, instead of being refused

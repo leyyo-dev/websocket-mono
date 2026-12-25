@@ -3,6 +3,7 @@ import {
   backgroundWork,
   callHandler,
   config,
+  developerWarnings,
   hub,
   logger,
   permissionCheck,
@@ -56,7 +57,9 @@ export interface WsLiveTopic {
   /**
    * The isolation names of the topic's records (`['tenant']`), as their events carry them
    * (`isolation` of the event's data); none for a global entity. A connection gets only the events
-   * of its own values, read by `isolationOf`.
+   * of its own values, read by `isolationOf`. Left out, an event that carries an isolation is
+   * dropped with a developer warning, since every tenant would get it; `[]` says that every
+   * subscriber may see the events of every tenant.
    */
   readonly isolation?: readonly string[];
 }
@@ -97,6 +100,8 @@ export class LiveEvents {
   private _needs: (() => void)[] = [];
   /** The reader Live declares for the lifecycle topics of the repositories of this process. */
   private readonly _lifecycle = new LiveLifecycleNeeds();
+  /** The topics whose undeclared isolation was warned of. */
+  private readonly _warned = new Set<string>();
   /** Stops the loop that prunes the buffer. */
   private _sweep: StopWork | undefined;
 
@@ -166,6 +171,9 @@ export class LiveEvents {
       const value = event.isolation?.[name];
       values[name] = typeof value === 'string' ? value : undefined;
     }
+    if (this._isLeaking(topic, declared, event.isolation)) {
+      return;
+    }
     const room = this._roomOf(topic, declared, values);
     if (room === undefined) {
       log.debug('a live event without its isolation is dropped', { topic });
@@ -175,6 +183,46 @@ export class LiveEvents {
     if (this._buffer.add(room, position, event.data)) {
       this._host?.deliver(room, topic, event.data, { position });
     }
+  }
+
+  /**
+   * Whether an event names an isolation its topic says nothing about: sent, it would reach every
+   * tenant. One that names more than the topic declares is sent to the values declared. Both are
+   * warned of, once per topic.
+   */
+  private _isLeaking(
+    topic: string,
+    declared: WsLiveTopic,
+    isolation: Readonly<Record<string, unknown>> | undefined,
+  ): boolean {
+    if (isolation === undefined || declared.isolation?.length === 0) {
+      return false;
+    }
+    const missing = Object.keys(isolation).filter(
+      (name) =>
+        isolation[name] !== undefined &&
+        isolation[name] !== null &&
+        declared.isolation?.includes(name) !== true,
+    );
+    if (missing.length === 0) {
+      return false;
+    }
+    const isDropped = declared.isolation === undefined;
+    if (!this._warned.has(topic)) {
+      this._warned.add(topic);
+      developerWarnings.warn(
+        'leyyo.websocket.live.isolation.undeclared',
+        `The events of the live topic ${topic} carry an isolation the topic does not declare: ${missing.join(', ')}`,
+        {
+          topic,
+          missing,
+          isDropped,
+          hint: 'A subscriber gets the events of its own isolation values only for the names the topic declares. Without any, such an event would reach the subscribers of every tenant, so it is dropped; with some of them, it reaches every value of the names left out.',
+          fix: `Declare them: '${topic}': { permission, isolation: ${JSON.stringify([...(declared.isolation ?? []), ...missing])} }, read by isolationOf. When every subscriber may see the events of every tenant, say isolation: [].`,
+        },
+      );
+    }
+    return isDropped;
   }
 
   /**

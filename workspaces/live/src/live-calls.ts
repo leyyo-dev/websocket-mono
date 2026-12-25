@@ -14,6 +14,7 @@ import {
   errorReply,
   httpServer,
   HttpServerProvider,
+  parseQuery,
   replyHeaders,
   RouteNotFoundError,
   type HttpReply,
@@ -130,7 +131,7 @@ export class LiveCalls {
       asl.setCorrelationId(randomUUID());
       wsCall.set('event', 'http');
       callHandler.set('source', 'http');
-      return this._result(await this._call(connection, request));
+      return this._result(await this._call(connection, request, message.signal));
     });
     wsMetrics.handled('http', response.status < 400 ? 'ok' : 'error');
     message.answer({ data: response });
@@ -199,6 +200,7 @@ export class LiveCalls {
   private async _call(
     connection: WsPlugMessage['connection'],
     request: LiveHttpRequest,
+    signal: AbortSignal | undefined,
   ): Promise<HttpReply> {
     try {
       const own: Record<string, string> = {};
@@ -218,10 +220,12 @@ export class LiveCalls {
       const reply = await httpServer.dispatch({
         method: request.method,
         path: pathOnly,
-        query: this._query(queryText),
+        query: parseQuery(queryText),
         headers: this._headers(connection.request.headers, own),
         body: request.body,
         files: {},
+        // The route's calls end when the client goes away, as over HTTP.
+        ...(signal === undefined ? {} : { signal }),
         ...(connection.handshake.ip === undefined ? {} : { ip: connection.handshake.ip }),
         ...(connection.handshake.peer === undefined ? {} : { peer: connection.handshake.peer }),
       });
@@ -293,16 +297,6 @@ export class LiveCalls {
     }
     const below = normal.slice(context.length);
     return below === RESERVED_PREFIX || below.startsWith(`${RESERVED_PREFIX}/`);
-  }
-
-  /** The query of the path: a name given once is a text, given more often a list. */
-  private _query(text: string): Record<string, string | string[]> {
-    const query: Record<string, string | string[]> = {};
-    for (const [name, value] of new URLSearchParams(text)) {
-      const had = query[name];
-      query[name] = had === undefined ? value : [...(Array.isArray(had) ? had : [had]), value];
-    }
-    return query;
   }
 
   /**

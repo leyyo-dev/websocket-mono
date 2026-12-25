@@ -23,6 +23,11 @@ export interface WsPlugMessage {
   /** Whether the client asked for an answer (an `id`, an acknowledgement). */
   readonly isAsking: boolean;
   /**
+   * Aborted with `ClientGoneError` of `@leyyo/server` when the client goes away while the plug
+   * works on the message; never by a stop of the server. Left out by an older server.
+   */
+  readonly signal?: AbortSignal;
+  /**
    * Answers the message: to its sender when it asked for one; an error goes out as an `error`
    * message otherwise, and data is dropped. An answer that cannot be sent is logged and answered
    * with its error, as the server does for a handler.

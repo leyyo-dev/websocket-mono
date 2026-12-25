@@ -376,11 +376,18 @@ when its token may have expired.
 Browsers connect only from the same origin (the upgrade's `Host`) unless `allowedOrigins` of
 `.ws(...)` lists theirs; the upgrade's W3C `baggage` header is read only from a trusted caller
 (the transport's own setting wins, `isBaggageTrusted: true`; without one
-`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides, none by default); a connection with more than `maxMessagesInFlight` (32) messages running
+`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides, none by default). `maxConnections` caps the
+open connections of this pod (an upgrade beyond it is refused with 503) and `maxConnectionsPerPeer`
+those of one address (429, `PeerConnectionsFullError`); both are off by default. The address is the
+socket's (`peer`), so behind a proxy or a gateway, where every client has the proxy's, limit there
+instead (websocket-t246, websocket-t247). A connection with more than `maxMessagesInFlight` (32) messages running
 at once is closed (1008), so is one that sends more than `messageRate` allows (`{ limit, windowMs }`, a
 fixed window per connection; none by default), and one with more than `maxBufferedBytes` (4 MB) waiting to go out
 (a client that reads slower than it is sent to) is closed (1013) instead of being buffered
-without end. A shutdown stops taking messages, waits for the handlers still running (messages,
+without end. Once this side closed a connection (a limit, its credentials, a handler's `close`), no message of
+it is handled any more, though a client that ignores the close can hold its socket for up to 30 s
+(websocket-t249, websocket-t253; **Behaviour change (2026-12-25):** its messages were handled until
+the socket was gone). A shutdown stops taking messages, waits for the handlers still running (messages,
 then the `@OnDisconnect` handlers of the closed connections) at most `drainTimeoutMs` (10 seconds)
 in all, closes every connection with 1001 and waits at most `closeTimeoutMs` (5 seconds) for the
 close handshakes; the connections still open after it are cut. The relay is stopped first,
@@ -388,6 +395,18 @@ within the same `drainTimeoutMs`: one that fails to stop is logged, one that doe
 is logged and left behind, and the rest still closes. A handler (a message, `@OnConnect` or
 `@OnDisconnect` handler) may close the server itself (`await wsServer.close()`): the close waits
 for every other handler, never for the one that called it, which waits for the close (websocket-t73).
+
+The outgoing calls of a handler that are given no signal (an `HttpClient` of `@leyyo/http`, whatever
+reads `callSignal` of `@leyyo/core`) end with `ClientGoneError` of `@leyyo/server` when the client
+goes away before the handler ended, as over HTTP; so does its `ctx.signal`, and a plug has it as
+`message.signal`. This holds for `@OnMessage`, `@OnConnect` and `@OnAuthenticate`; an
+`@OnDisconnect` handler runs because the client left, so its calls go out. A connection this side
+closes cuts nothing: not a stop of the server (1001), also past `drainTimeoutMs`, so a deploy never
+ends a payment in flight, nor a limit, expired credentials or a handler's own `close`. A handler
+still running after the drain is left behind: its call goes on until it answers or the process
+ends. Work that must outlive its client belongs in a job (`@leyyo/queue`); a single call is kept by
+a signal of its own (websocket-t262 to websocket-t266).
+**Behaviour change (2026-12-25):** before, the calls ran on after the client had left.
 
 A relay (`relay` of `.ws(...)`) is started right after the handlers are mounted. One that cannot
 start (its pub/sub connection is down) does not stop the start: it is logged and tried again with
@@ -427,8 +446,9 @@ browser can read of a WebSocket.
 
 Every `@OnMessage` handler says who may send its messages: a security middleware (a decorator of
 `@leyyo/security` such as `@Authenticate()` on the handler or its controller, or one the app uses
-for the `ws` context), connections that must authenticate first (`isAuthRequired`, or an
-`@OnConnect` handler with a security middleware), or `@Public()` for a message open to everyone.
+for the `ws` context), connections that must authenticate first (`isAuthRequired` with a security
+middleware on an `@OnAuthenticate` handler, or an `@OnConnect` handler with one), or `@Public()` for
+a message open to everyone.
 `wsServer.mount` warns of every handler that says none of them
 (`leyyo.websocket.handler.unsecured`, also written to `.TODO.md` on a developer machine). In
 production and staging (`DEPLOY_ENV`, else `NODE_ENV`; an unstated environment is production) such
@@ -437,8 +457,36 @@ a handler is closed: its messages are answered with a developer error
 a message without `id`) and the log names it. `WS_SHOULD_CLOSE_UNSECURED_HANDLERS=false` (on by
 default) keeps it open there too, with the warning only;
 `@Suppress('leyyo.websocket.handler.unsecured', reason)` on the handler silences the warning and
-keeps it open. Leyyo's own controllers (an FQN starting with `leyyo.`) are not checked; the
+keeps it open. The controllers of Leyyo's packages are not checked; the
 `@OnConnect`, `@OnAuthenticate` and `@OnDisconnect` handlers are not either.
+
+**Behaviour change (2026-12-25):** Leyyo's own controller is told by its package, the
+package.json named `@leyyo/...` above the file that writes
+`@WsController`, no longer by its name alone: one of the application whose FQN starts with `leyyo.` is
+checked as any other, so it is closed in production without security or `@Public` (websocket-t255, websocket-t256).
+When the file cannot be told or is one bundle of the application, it counts as the application's
+(websocket-t257).
+
+`isAuthRequired` alone secures nothing: an `@OnAuthenticate` handler that checks nothing lets every
+connection in. When none of them has a security decorator, the server starts with the developer
+warning `leyyo.websocket.authenticate.unsecured`, and each message handler is checked on its own. A
+handler that verifies the credentials in its body (and throws when they are wrong) says so, and
+secures the connections as before (websocket-t243, websocket-t244):
+
+```ts
+@OnAuthenticate()
+@Suppress('leyyo.websocket.authenticate.unsecured', 'verifies the token of the device itself')
+async authenticated(_input: undefined, ctx: HandlerContext): Promise<void> { ... }
+```
+
+**Behaviour change (2026-12-25):** `isAuthRequired` used to count as the security of every handler.
+A service that authenticates by hand adds the `@Suppress` above; without it, its message handlers
+that have no security of their own are closed in production and staging.
+
+Security on the handlers does not cover what the server sends: while nothing requires a connection
+to authenticate, `broadcast` reaches every open connection. The first broadcast of such a server is
+the developer warning `leyyo.websocket.broadcast.unauthenticated` (websocket-t245): turn
+`isAuthRequired` on, or send private data to a room.
 
 ## Lazy controllers
 

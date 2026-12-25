@@ -353,6 +353,7 @@ describe('close waits for the running handlers', () => {
     provider.$testClear('ws');
     provider.$testClear('http-server');
     steps.length = 0;
+    sessions.length = 0;
   });
 
   /** Opens a connection whose socket reports its close at once, as a library does. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.58 (2026-12-25)
+
+websocket: rooms, streams and sign-in hold; outgoing calls end with the call
+
 ## 2.0.55 (2026-12-24)
 
 a hub used late with lazy controllers, tested on ws and Socket.IO (websocket-t240, websocket-t241)

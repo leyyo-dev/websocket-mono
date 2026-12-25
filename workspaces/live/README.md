@@ -81,7 +81,9 @@ call and subscription runs as the connection's caller, who authenticates with th
 
 - The call goes through `httpServer.dispatch` of `@leyyo/server`: the routes, the input pipeline,
   the middleware, the security and the rate limiters run as for a request (a limiter counts every
-  call). An error is the standard error body of HTTP with its status.
+  call). An error is the standard error body of HTTP with its status. When the client goes away the
+  route's `ctx.signal` and its outgoing calls end with `ClientGoneError`, as over HTTP; a stop of the
+  server does not end them (websocket-t266). **Behaviour change (2026-12-25):** before, they ran on.
 - `path` is full (the context path included) with its query; `body` is plain JSON. `id` is
   required (`InvalidLiveMessageError` otherwise, as an `error` message).
 - **No token, no connection**: a connection that sends `http` before it authenticated is closed
@@ -143,6 +145,12 @@ call and subscription runs as the connection's caller, who authenticates with th
 
 - An event is thin, `{ id, revision }`; the client fetches the record with a call, whose route
   applies the record and field rules.
+- An event that carries an `isolation` on a topic that declares none is dropped, with the developer
+  warning `leyyo.websocket.live.isolation.undeclared` once per topic: every tenant would get it.
+  Declare its names, or say `isolation: []` when every subscriber may see every tenant's events. A
+  topic that declares only some of the names is warned of too, and its events are sent
+  (websocket-t250, websocket-t251). **Behaviour change (2026-12-25):** such events were sent to
+  every subscriber.
 - A subscription is a room per topic and isolation: a connection gets only its own tenant's events
   (`isolationOf` reads its values in its context). A caller that may not list the entity
   (`permissionCheck.has(action, resource)` of `@leyyo/core`) or whose isolation is unknown is
