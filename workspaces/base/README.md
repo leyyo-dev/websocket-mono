@@ -408,6 +408,18 @@ ends. Work that must outlive its client belongs in a job (`@leyyo/queue`); a sin
 a signal of its own (websocket-t262 to websocket-t266).
 **Behaviour change (2026-12-25):** before, the calls ran on after the client had left.
 
+**Signing a user out.** `await userSignOut.everywhere(userId)` of `@leyyo/caller` ends the user's
+sessions, then closes the user's open connections (`WS_AUTH_CLOSE_CODE`, `signed out`) on every pod
+through the relay (websocket-t267, websocket-t269). A connection belongs to the `caller.userId` that
+its `@OnConnect` or `@OnAuthenticate` handlers set, as `@Authenticate` does; nothing has to be
+joined or kept. One that is just opening is closed too (websocket-t268). `wsServer.disconnectUser(userId)`
+closes the connections alone, but then the client connects again.
+
+- With several pods and no relay only the connections of the pod that runs the call are closed.
+- With a relay that has not started the call fails (`WsRelayUnavailableError`) after this pod closed
+  its own; call it again (websocket-t270). The relay delivers at most once: a pod cut off from
+  pub/sub at that moment keeps its connections until their credentials expire.
+
 A relay (`relay` of `.ws(...)`) is started right after the handlers are mounted. One that cannot
 start (its pub/sub connection is down) does not stop the start: it is logged and tried again with
 a growing wait (1 s doubled up to 30 s, spread by ±20 % through `@leyyo/util-retry`, planned on `backgroundWork` of `@leyyo/core`; the stop of the application does not wait for a try of a relay it would only stop again) until it starts or the server closes, and meanwhile

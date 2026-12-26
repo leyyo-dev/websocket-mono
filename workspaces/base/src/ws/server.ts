@@ -59,6 +59,7 @@ import {
   type StopWork,
 } from '@leyyo/core';
 import { wsErrorFilters } from './error-filters.ts';
+import { caller, userSignOut } from '@leyyo/caller';
 import { ClientGoneError, HttpServerProvider } from '@leyyo/server';
 import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
 import { wsCall } from './ws-call.ctx.ts';
@@ -149,6 +150,16 @@ const LOCAL_WARN_MS = 60_000;
 
 /** The fields of a relayed message; any other is refused. */
 const RELAY_FIELDS: readonly string[] = ['room', 'type', 'data'];
+
+/**
+ * The relayed message that closes the connections of a user on every pod; its data is the user's
+ * id. The colon keeps it apart from every message type, so no application can send it by name and
+ * it never reaches a browser.
+ */
+const DISCONNECT_USER = 'leyyo:disconnect-user';
+
+/** The longest user id a relayed disconnect may carry. */
+const MAX_USER_LENGTH = 512;
 
 /** The longest delay of a Node.js timer; a later expiry is waited for in steps of it. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -396,6 +407,16 @@ class Connection implements WsConnection {
    * no new message is taken, and it closes once they ended or the grace is over.
    */
   isExpiring = false;
+  /**
+   * The user it belongs to: `caller.userId` after its last connect handler, `auth` or message that
+   * knew one.
+   */
+  userId: string | undefined;
+  /**
+   * The users signed out while its handlers ran: one of them may still name such a user, whom it
+   * verified a moment before the sign-out. Kept only while something runs.
+   */
+  signedOut: Set<string> | undefined;
   /** Called when its last running message ended, while it is expiring. */
   onIdle: (() => void) | undefined;
   /**
@@ -550,6 +571,17 @@ export interface WsServer extends WsSessions {
 
   /** Sends to the connections of a room: of every pod through the relay, of this process without one. */
   toRoom(room: string, type: string, data: unknown): Promise<void>;
+
+  /**
+   * Closes every connection of a user (`WS_AUTH_CLOSE_CODE`, `signed out`): of every pod through
+   * the relay, of this process without one. A connection belongs to the `caller.userId` its connect
+   * handlers, its last `auth` or a message of it set. Answers how many this pod closed; the other
+   * pods do not report theirs. `userSignOut.everywhere(userId)` of `@leyyo/caller` calls it after
+   * it ended the sessions; call that one, or the client only connects again.
+   * @throws {WsRelayUnavailableError} when the provider has a relay that has not started: the
+   * connections of this pod are closed, those of the others may not be. Call it again.
+   */
+  disconnectUser(userId: string): Promise<number>;
 
   /**
    * Stops the relay, stops taking messages, waits for the message handlers still running, closes
@@ -1066,6 +1098,7 @@ class WsServerImpl implements WsServer {
             } finally {
               connection.inFlight -= 1;
               if (connection.inFlight === 0) {
+                connection.signedOut = undefined;
                 connection.onIdle?.();
               }
             }
@@ -1187,6 +1220,18 @@ class WsServerImpl implements WsServer {
     }
     connection.send(type, data);
     return true;
+  }
+
+  async disconnectUser(userId: string): Promise<number> {
+    // This pod first and always: it never waits for the relay.
+    const closed = this._disconnect(userId);
+    const relay = this._relay;
+    if (relay !== undefined) {
+      await relay.publish({ type: DISCONNECT_USER, data: userId });
+    } else if (this._provider?.relay !== undefined) {
+      throw new WsRelayUnavailableError({ server: this._provider.name });
+    }
+    return closed;
   }
 
   async broadcast(type: string, data: unknown): Promise<void> {
@@ -1622,6 +1667,11 @@ class WsServerImpl implements WsServer {
       return 'unknown-field';
     }
     const { room, type, data } = message as Record<string, unknown>;
+    if (type === DISCONNECT_USER) {
+      return typeof data === 'string' && data !== '' && data.length <= MAX_USER_LENGTH
+        ? undefined
+        : 'invalid-user';
+    }
     if (!this._isRelayType(type)) {
       return 'invalid-type';
     }
@@ -1646,12 +1696,48 @@ class WsServerImpl implements WsServer {
    * that may receive it (`_canReceive`).
    */
   private _deliver(message: WsRelayMessage): void {
+    if (message.type === DISCONNECT_USER) {
+      this._disconnect(message.data as string);
+      return;
+    }
     const targets =
       message.room === undefined ? this._connections.values() : this._rooms.of(message.room);
     for (const connection of targets) {
       if (this._canReceive(connection)) {
         connection.send(message.type, message.data);
       }
+    }
+  }
+
+  /** Closes the connections of a user on this pod; how many. */
+  private _disconnect(userId: string): number {
+    let closed = 0;
+    for (const connection of [...this._connections.values()]) {
+      if (connection.isClosing) {
+        continue;
+      }
+      if (connection.userId === userId) {
+        connection.close(this._authCloseCode, 'signed out');
+        closed++;
+      } else if (!connection.isReady || connection.inFlight > 0) {
+        (connection.signedOut ??= new Set()).add(userId);
+      }
+    }
+    return closed;
+  }
+
+  /**
+   * Takes the user a handler of the connection knows; read in the context the handler ran in. One
+   * signed out while the handler ran closes the connection.
+   */
+  private _identify(connection: Connection): void {
+    const userId = caller.userId;
+    if (userId === undefined) {
+      return;
+    }
+    connection.userId = userId;
+    if (connection.signedOut?.has(userId) === true && !connection.isClosing) {
+      connection.close(this._authCloseCode, 'signed out');
     }
   }
 
@@ -1716,8 +1802,9 @@ class WsServerImpl implements WsServer {
         }
         claims = context?.find(AUTH_CLAIMS) ?? claims;
       }
+      this._identify(connection);
     });
-    connection.isReady = !connection.isClosed && isOpen;
+    connection.isReady = !connection.isClosed && !connection.isClosing && isOpen;
     if (connection.isReady && claims !== undefined) {
       this._expireAt(connection, expiryOf(claims));
     }
@@ -1826,14 +1913,19 @@ class WsServerImpl implements WsServer {
       } else {
         // A message runs in a fork of the connection's context: its path and connection id, and
         // the type of a handled message as its own `event`.
-        const result = await asl.fork('ws', () => {
+        const result = await asl.fork('ws', async () => {
           wsCall.set('event', message.type);
           callHandler.set('source', message.type);
           const local = localOf(connection);
-          return this._invoke(connection, handled.plan, message.data, (ctx) => {
+          const done = await this._invoke(connection, handled.plan, message.data, (ctx) => {
             local(ctx);
             read = asl.bind(readLanguage);
           });
+          if (done.ok) {
+            // A handler with a security check of its own knows a user the connection does not.
+            this._identify(connection);
+          }
+          return done;
         });
         this._logFailure(result);
         wsMetrics.handled(message.type, result.ok ? 'ok' : 'error');
@@ -2281,6 +2373,7 @@ class WsServerImpl implements WsServer {
     }
     connection.request = request;
     connection.isAuthenticated = true;
+    this._identify(connection);
     clearTimeout(connection.authTimer);
     connection.authTimer = undefined;
     this._expireAt(connection, expiryOf(claims));
@@ -2448,6 +2541,12 @@ function expiryOf(claims: Readonly<Record<string, unknown>> | undefined): number
 
 /** The WebSocket side of the process. */
 export const wsServer: WsServer = new WsServerImpl();
+
+// `userSignOut.everywhere(userId)` cuts the connections last, once the sessions are gone. A process
+// that serves no WebSocket has none to cut.
+userSignOut.onSignOut('websocket-connections', (userId) => wsServer.disconnectUser(userId), {
+  isLast: true,
+});
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.websocket.server', async () => {

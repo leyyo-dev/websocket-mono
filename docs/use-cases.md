@@ -771,6 +771,26 @@ the channel. `@leyyo/entity` is an optional peer.
 
 **websocket-u211** websocket-t207, websocket-t208, websocket-t209
 
+## Closing the live pages of a person who was signed out (2026-12-26)
+
+**Situation.** A user is signed out everywhere, but a page that is open keeps its WebSocket and goes
+on getting live data until the browser is closed.
+
+**In NestJS.** The team joins each socket to a room of its user and calls
+`server.in(room).disconnectSockets()`; a socket that joined no room stays open, and on `ws` there
+are no rooms.
+
+**What Leyyo offers.** `userSignOut.everywhere(userId)` closes them on every pod; the server knows
+the user of each connection from `caller.userId`.
+
+**What it brings.**
+
+- Nothing to join or to remember in a handler.
+- A connection that was opening at that moment is closed too.
+- When the other pods cannot be reached, the call says so instead of looking done.
+
+**websocket-u271** websocket-t267, websocket-t268, websocket-t269, websocket-t270
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story

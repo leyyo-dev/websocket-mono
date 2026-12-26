@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.60 (2026-12-26)
+
+Close the open connections of a signed-out user on every pod
+
 ## 2.0.59 (2026-12-25)
 
 the check of unsecured handlers asks every class, whatever its name or its file; the exception for leyyo.* is gone

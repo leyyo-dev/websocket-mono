@@ -595,6 +595,14 @@ it); `close` stops it. `pubsubRelay()` of `@leyyo/websocket-pubsub` is the relay
 `@leyyo/pubsub`: one channel per service, `<service>.ws-message-sent`, at most once, like the
 sockets. A broker is not used: a message for sockets that are gone is not worth keeping.
 
+One relayed message is the server's own (2026-12-26): `leyyo:disconnect-user`, with the user's id as
+its data, closes that user's connections on every pod (`wsServer.disconnectUser`, called by
+`userSignOut` of `@leyyo/caller`). Its colon keeps it out of the message types, so an application
+cannot send it by name and it never reaches a browser. A pod of an older version drops it, so
+during a rolling update its connections stay. The server reads the user from `caller.userId`, hence
+the peer `@leyyo/caller`; rooms were not used for it, since a connection that joined none would
+silently stay open.
+
 What arrives from the relay goes to browsers, so the server takes only a message of its own shape
 (2026-11-15): an object with only `type` (dotted kebab-case, not `error`, `ping`, `pong` or
 `auth`), `data` (plain JSON: null, booleans, finite numbers, text, lists, plain objects, at most
