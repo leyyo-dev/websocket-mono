@@ -255,7 +255,7 @@ not with one-time tickets in the URL.
   authenticated. Without `isAuthRequired` a connection is served as soon as its `@OnConnect`
   handlers passed, and each message's own `@Authenticate` decides.
 - Messages behind a pending `auth` wait for it (2026-12-23, decided by proposal of the
-  leyyo-refactor session, not by the user; found by `nvl-t999` of leyyo/nest-vs-leyyo-mono). A
+  leyyo-refactor session, not by the user; found by `nvl-t999` of leyyo/vs-nest-mono). A
   client sends `auth` and its first messages in one go (a browser queues its sends at open), and
   the second used to be refused with 401 a moment before the `auth` passed. Now, from the moment
   an `auth` of a connection that has not authenticated starts until it settles, every other
