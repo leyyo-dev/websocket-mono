@@ -34,8 +34,9 @@ import { LiveHeadersTooLargeError } from './errors/live-headers-too-large.error.
 import { LiveMediaTypeUnsupportedError } from './errors/live-media-type-unsupported.error.ts';
 import { LiveStreamNotAcceptableError } from './errors/live-stream-not-acceptable.error.ts';
 import { liveAnswers } from './live-answers.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.live.LiveCalls');
+const log = logger.named(FQN.of('LiveCalls'));
 
 /** The methods whose calls carry no body through the socket. */
 const NO_BODY: readonly LiveHttpMethod[] = ['GET', 'HEAD', 'OPTIONS'];

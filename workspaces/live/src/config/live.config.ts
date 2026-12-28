@@ -1,11 +1,11 @@
 import { Config, Field } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The settings of Live (`WS_LIVE_*`): the headers of the calls up, the grace at the expiry of a
  * connection's token, and the buffer of the events down.
  */
-@Config(FQN.of('LiveConfig'), {
+@Config(FQN, {
   prefix: 'WS_LIVE',
   validate: (values) =>
     ['callMaxHeaders', 'callMaxHeaderBytes', 'expiryGraceMs', 'bufferMs'].every(

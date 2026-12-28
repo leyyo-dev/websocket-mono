@@ -38,6 +38,7 @@ import {
   type WsOptions,
   type WsProvider,
 } from '@leyyo/websocket';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The behaviour every WebSocket server provider must have, run against a real port with the
@@ -87,11 +88,11 @@ class OrderDto {
 @ErrorDef({ message: 'The token is not valid' })
 class BadTokenError extends UnauthorizedError {}
 
-const USER = token<string>('leyyo.websocket.suite.User');
+const USER = token<string>(FQN.of('User'));
 
 /** What the last `@OnAuthenticate` run saw: the token, and whether the connection had authenticated. */
 const SIGNED_IN = token<{ readonly token: string; readonly wasAuthenticated: boolean }>(
-  'leyyo.websocket.suite.SignedIn',
+  FQN.of('SignedIn'),
 );
 
 /** The connection ids by the `user` of their query, written by `@OnConnect`. */
@@ -103,7 +104,7 @@ const ids = new Map<string, string>();
  * expires in `n` seconds (`exp`, as a JWT carries it).
  */
 const tokenDef = defineCheck({
-  fqn: 'leyyo.websocket.suite.Token',
+  fqn: FQN.of('Token'),
   contexts: ['ws'],
   failure: BadTokenError,
   callback: (ctx: HandlerContext) => {
@@ -129,7 +130,7 @@ const AUTH_TIMEOUT_MS = 500;
  * the language policy of leyyo/core negotiates.
  */
 const languageDef = defineEnricher({
-  fqn: 'leyyo.websocket.suite.Language',
+  fqn: FQN.of('Language'),
   contexts: ['ws'],
   callback: (ctx: HandlerContext) => {
     const header = ctx.find(CALL_REQUEST)?.headers['accept-language'];
@@ -147,7 +148,7 @@ const SuiteLanguage = languageDef.factory(() => languageDef.decorate());
  * connection without such a header passes without claims.
  */
 const connectClaimsDef = defineEnricher({
-  fqn: 'leyyo.websocket.suite.ConnectClaims',
+  fqn: FQN.of('ConnectClaims'),
   contexts: ['ws'],
   callback: (ctx: HandlerContext) => {
     const header = ctx.find(CALL_REQUEST)?.headers['authorization'] ?? '';

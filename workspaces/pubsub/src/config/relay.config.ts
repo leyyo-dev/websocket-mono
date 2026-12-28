@@ -1,4 +1,5 @@
 import { Config, Field, Secret } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The keys the relay signs its messages with, read from `WS_RELAY_*`: with `WS_RELAY_KEY` every
@@ -9,7 +10,7 @@ import { Config, Field, Secret } from '@leyyo/core';
  * option `isUnsignedAllowed`) lets it take unsigned messages, with a developer warning at start
  * (`leyyo.websocket.pubsub.relay.unsigned`): only for a single-tenant private network.
  */
-@Config('leyyo.websocket.pubsub.WsRelayConfig', { prefix: 'WS_RELAY' })
+@Config(FQN, { prefix: 'WS_RELAY' })
 export class WsRelayConfig {
   /** `WS_RELAY_KEY`: the key of the pods of the service, at least 32 bytes. */
   @Field('leyyo.core.PlainText | undefined')

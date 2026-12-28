@@ -7,6 +7,7 @@ import {
   registry,
   testResets,
 } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** An error to answer on a WebSocket, as an error filter sees it. */
 export interface WsErrorCase {
@@ -48,11 +49,11 @@ export interface WsErrorFilters {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.websocket.ErrorFilters');
+const log = logger.named(FQN.of('ErrorFilters'));
 
-const errorFilterDef = builtin('leyyo.websocket.WsErrorFilter', () =>
+const errorFilterDef = builtin(FQN.of('WsErrorFilter'), () =>
   registry.define<readonly WsErrorFilterFunction[]>({
-    fqn: 'leyyo.websocket.WsErrorFilter',
+    fqn: FQN.of('WsErrorFilter'),
     targets: ['class', 'method'],
     contexts: ['ws'],
     tags: ['ws'],

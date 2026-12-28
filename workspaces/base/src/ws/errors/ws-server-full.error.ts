@@ -1,9 +1,6 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** This pod has as many connections as `maxConnections` allows; the upgrade is refused (503). */
-@ErrorDef({
-  message: 'The WebSocket server takes no more connections now',
-  fqn: FQN.of('WsServerFullError'),
-})
+@ErrorDef(FQN, { message: 'The WebSocket server takes no more connections now' })
 export class WsServerFullError extends ServiceUnavailableError {}

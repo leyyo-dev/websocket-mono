@@ -1,5 +1,5 @@
 import { defineAslRules, type AslRuleSet } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * What a WebSocket call knows about itself, named after the OpenTelemetry semantic conventions.

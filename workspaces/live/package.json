@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-live",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "Live on the Leyyo WebSocket server: calls of the HTTP routes up through the socket, record events down to the connections that subscribed",
   "keywords": [
     "leyyo",
@@ -57,7 +57,7 @@
   },
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.56",
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/entity": "^2.0.129",
     "@leyyo/server": "^2.0.78",
     "@leyyo/websocket": "^2.0.20",
@@ -70,7 +70,7 @@
   },
   "devDependencies": {
     "@leyyo/common-http": "^2.0.56",
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/entity": "^2.0.129",
     "@leyyo/outbox": "^2.0.9",
     "@leyyo/record": "^0.1.1",

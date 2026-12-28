@@ -25,8 +25,9 @@ import { LiveTopicNotFoundError } from './errors/live-topic-not-found.error.ts';
 import { liveAnswers } from './live-answers.ts';
 import { LiveBuffer } from './live-buffer.ts';
 import { LiveLifecycleNeeds } from './live-lifecycle-needs.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.live.LiveEvents');
+const log = logger.named(FQN.of('LiveEvents'));
 
 /** The hub area Live needs its topics for. */
 const HUB_AREA = 'websocket';

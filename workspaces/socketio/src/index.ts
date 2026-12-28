@@ -1,5 +1,5 @@
 // The guard first: a second copy fails before any of its code runs.
-import './guard.ts';
+import './leyyo/guard.ts';
 
 // Socket.IO serves the message handlers of @leyyo/websocket.
 export {

@@ -12,8 +12,9 @@ import {
 import { PubsubBase, pubsubs, type Subscription } from '@leyyo/pubsub';
 import type { WsRelay, WsRelayMessage } from '@leyyo/websocket';
 import { WsRelayConfig } from './config/relay.config.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.pubsub.PubsubRelay');
+const log = logger.named(FQN.of('PubsubRelay'));
 
 /** How often a dropped relay message is warned about at most. */
 const DROP_WARN_MS = 60_000;

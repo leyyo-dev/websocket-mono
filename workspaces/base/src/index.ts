@@ -1,7 +1,7 @@
 // The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
 // loads the Symbol.metadata polyfill the decorators below need and the call scope the
 // connections run in.
-import './guard.ts';
+import './leyyo/guard.ts';
 
 // The WebSocket server: the ws area, its providers' base, the handlers, connections and rooms.
 export { wsCall, type WsCallFields } from './ws/ws-call.ctx.ts';

@@ -12,8 +12,9 @@ import {
 } from '@leyyo/websocket';
 import { Server as Engine } from 'engine.io';
 import { Server, type ServerOptions, type Socket } from 'socket.io';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.SocketIoProvider');
+const log = logger.named(FQN.of('SocketIoProvider'));
 
 /** Options of `.socketIo(...)`: those of the Socket.IO server. */
 export type SocketIoOptions = Partial<ServerOptions>;

@@ -90,8 +90,9 @@ import {
   type WsSessions,
   type WsSocket,
 } from './provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.WsServer');
+const log = logger.named(FQN.of('WsServer'));
 
 /** An open connection, for handlers (`ctx.get(WS_CONNECTION)`) and for sending. */
 export interface WsConnection {
@@ -122,7 +123,7 @@ export interface WsConnection {
  * The connection of the running handler, in its handler context (`ctx.get(WS_CONNECTION)`); never
  * in the async local storage, which holds only its id (`wsCall.connectionId`).
  */
-export const WS_CONNECTION = token<WsConnection>('leyyo.websocket.Connection');
+export const WS_CONNECTION = token<WsConnection>(FQN.of('Connection'));
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -194,17 +195,17 @@ function isJson(value: unknown, depth = 0): boolean {
   );
 }
 
-const controllerDef = builtin('leyyo.websocket.WsController', () =>
+const controllerDef = builtin(FQN.of('WsController'), () =>
   defineHost({
-    fqn: 'leyyo.websocket.WsController',
+    fqn: FQN.of('WsController'),
     context: 'ws',
     stereotype: 'ws-controller',
   }),
 );
 
-const messageDef = builtin('leyyo.websocket.OnMessage', () =>
+const messageDef = builtin(FQN.of('OnMessage'), () =>
   defineEndpoint<string>({
-    fqn: 'leyyo.websocket.OnMessage',
+    fqn: FQN.of('OnMessage'),
     context: 'ws',
     validate: (type) => {
       if (!MESSAGE_TYPE.test(type) || RESERVED_TYPES.includes(type)) {
@@ -223,16 +224,16 @@ const messageDef = builtin('leyyo.websocket.OnMessage', () =>
   }),
 );
 
-const connectDef = builtin('leyyo.websocket.OnConnect', () =>
-  defineEndpoint({ fqn: 'leyyo.websocket.OnConnect', context: 'ws' }),
+const connectDef = builtin(FQN.of('OnConnect'), () =>
+  defineEndpoint({ fqn: FQN.of('OnConnect'), context: 'ws' }),
 );
 
-const authenticateDef = builtin('leyyo.websocket.OnAuthenticate', () =>
-  defineEndpoint({ fqn: 'leyyo.websocket.OnAuthenticate', context: 'ws' }),
+const authenticateDef = builtin(FQN.of('OnAuthenticate'), () =>
+  defineEndpoint({ fqn: FQN.of('OnAuthenticate'), context: 'ws' }),
 );
 
-const disconnectDef = builtin('leyyo.websocket.OnDisconnect', () =>
-  defineEndpoint({ fqn: 'leyyo.websocket.OnDisconnect', context: 'ws' }),
+const disconnectDef = builtin(FQN.of('OnDisconnect'), () =>
+  defineEndpoint({ fqn: FQN.of('OnDisconnect'), context: 'ws' }),
 );
 
 /** A class whose methods take WebSocket messages (`@OnMessage`). Controllers are injectable. */

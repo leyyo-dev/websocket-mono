@@ -1,6 +1,7 @@
 import { type AnyClass, builtin, registry, setupError, type TypeInput } from '@leyyo/core';
 import type { WsContract, WsMessageType, WsSentType } from '@leyyo/websocket-types';
 import { MESSAGE_TYPE, RESERVED_TYPES } from './constants.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A message contract as `@WsApi` keeps it. */
 export interface WsApiSpec {
@@ -48,9 +49,9 @@ function checkTypes(types: readonly string[], field: 'types' | 'sends'): void {
   }
 }
 
-const apiDef = builtin('leyyo.websocket.WsApi', () =>
+const apiDef = builtin(FQN.of('WsApi'), () =>
   registry.define<WsApiSpec, 'class'>({
-    fqn: 'leyyo.websocket.WsApi',
+    fqn: FQN.of('WsApi'),
     targets: ['class'],
     contexts: ['ws'],
     tags: ['websocket'],

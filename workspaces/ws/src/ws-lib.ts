@@ -20,8 +20,9 @@ import {
   type WsUpgradeSource,
 } from '@leyyo/websocket';
 import { WebSocket, WebSocketServer, type RawData, type ServerOptions } from 'ws';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.WsLibProvider');
+const log = logger.named(FQN.of('WsLibProvider'));
 
 /** Options of `.wsLib(...)`: those of the ws library's server. */
 export type WsLibOptions = ServerOptions;

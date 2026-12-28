@@ -1,5 +1,5 @@
 import { Config, Field } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The close codes the server takes from its settings. */
 export interface CloseCodeCheck {
@@ -47,7 +47,7 @@ export const closeCodeCheck: CloseCodeCheck = new CloseCodeCheckImpl();
  *   are answered with a developer error), on by default; `false` keeps it open there too, with the
  *   warning only (`leyyo.websocket.handler.unsecured`), as in every other environment.
  */
-@Config(FQN.of('WsConfig'), {
+@Config(FQN, {
   prefix: 'WS',
   validate: (values) =>
     typeof values['authTimeoutMs'] === 'number' &&

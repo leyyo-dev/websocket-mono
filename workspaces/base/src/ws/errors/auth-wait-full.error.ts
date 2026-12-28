@@ -1,5 +1,5 @@
 import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /**
  * A message that came while the connection's `auth` was still being verified, beyond what one
@@ -7,8 +7,7 @@ import { FQN } from '../../namespace.ts';
  * `maxAuthWaitBytes` bytes of their data (`bound` is `bytes`). The message is not kept; the client
  * sends it again after the answer of its `auth`.
  */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'Too much is waiting for the authentication of the connection ({{bound}})',
-  fqn: FQN.of('AuthWaitFullError'),
 })
 export class AuthWaitFullError extends TooManyRequestsError {}

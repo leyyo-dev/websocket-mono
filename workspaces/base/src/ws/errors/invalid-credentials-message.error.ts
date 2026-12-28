@@ -1,10 +1,6 @@
 import { BadRequestError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** An `auth` message carries something else than the credential headers of the connection. */
-@ErrorDef({
-  message: 'The credentials cannot be taken',
-  group: 'validation',
-  fqn: FQN.of('InvalidCredentialsMessageError'),
-})
+@ErrorDef(FQN, { message: 'The credentials cannot be taken', group: 'validation' })
 export class InvalidCredentialsMessageError extends BadRequestError {}

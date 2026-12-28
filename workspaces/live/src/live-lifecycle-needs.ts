@@ -1,8 +1,9 @@
 import { logger } from '@leyyo/core';
 import type * as EntityPackage from '@leyyo/entity';
 import { LiveRecordEventItems, type LiveRecordEvent } from '@leyyo/websocket-types';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.websocket.live.LiveLifecycleNeeds');
+const log = logger.named(FQN.of('LiveLifecycleNeeds'));
 
 /** What Live uses of `@leyyo/entity`, an optional peer. */
 type EntityArea = Pick<typeof EntityPackage, 'entities' | 'entityNames' | 'repositories'>;
