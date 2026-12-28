@@ -59,7 +59,7 @@ function lazyByEntry(fqn: string, type: string): void {
   wsServer.lazy(fqn, { types: [type] });
 }
 
-/** Registers the record of a `@Lazy()` controller, as `src/leyyo.lazy.gen.ts` does. */
+/** Registers the record of a `@Lazy()` controller, as `src/leyyo/gen/lazy.ts` does. */
 function lazyByRecord(fqn: string, type: string): void {
   const data = { options: {}, methods: [{ member: 'read', args: [type] }] };
   lazyRecords.register({

@@ -10,9 +10,8 @@ import {
   ConflictError,
   defineCheck,
   defineEnricher,
-  errorTexts,
+  errorI18n,
   languagePolicy,
-  MapErrorTextSource,
   PipelineSettings,
   ErrorDef,
   Field,
@@ -342,9 +341,10 @@ export function wsSuite(
     });
 
     test(`[websocket-t37] an error answers in the language a middleware set for the message`, async () => {
-      errorTexts.use(
-        new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
-      );
+      const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' },
+      };
+      errorI18n.use({ text: (key, locale) => translations[locale]?.[key] });
       try {
         const client = await open('ada', { 'accept-language': 'tr' });
         testMatch.like(await client.request('orders.one', { orderId: 13 }), {
@@ -352,7 +352,7 @@ export function wsSuite(
         });
         client.close();
       } finally {
-        errorTexts.$testReset();
+        errorI18n.$testReset();
       }
     });
 
@@ -366,16 +366,17 @@ export function wsSuite(
       // An error without error texts carries no text of the call.
       const plain = await client.request('orders.one', { orderId: 13 });
       assert.equal(plain.language, undefined);
-      errorTexts.use(
-        new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
-      );
+      const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' },
+      };
+      errorI18n.use({ text: (key, locale) => translations[locale]?.[key] });
       try {
         testMatch.like(await client.request('orders.one', { orderId: 13 }), {
           error: { message: 'Sipariş 13 kilitli' },
           language: 'tr',
         });
       } finally {
-        errorTexts.$testReset();
+        errorI18n.$testReset();
       }
       client.close();
       // A message whose caller asked for no language names none.
@@ -465,11 +466,10 @@ export function wsSuite(
     });
 
     test(`[websocket-t41] a type without a handler answers in the language the application's middleware set`, async () => {
-      errorTexts.use(
-        new MapErrorTextSource({
-          tr: { 'leyyo.websocket.MessageNotFoundError': '{{type}} mesajını alan yok' },
-        }),
-      );
+      const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        tr: { 'leyyo.websocket.MessageNotFoundError': '{{type}} mesajını alan yok' },
+      };
+      errorI18n.use({ text: (key, locale) => translations[locale]?.[key] });
       try {
         const client = await open('ada', { 'accept-language': 'tr' });
         testMatch.like(await client.request('orders.nothing', {}), {
@@ -480,17 +480,16 @@ export function wsSuite(
         });
         client.close();
       } finally {
-        errorTexts.$testReset();
+        errorI18n.$testReset();
       }
     });
 
     test(`[websocket-t42] an error answers in the locale the language policy accepted`, async () => {
-      errorTexts.use(
-        new MapErrorTextSource({
-          pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' },
-          'pt-BR': { OrderLockedError: 'Pedido {{orderId}} travado' },
-        }),
-      );
+      const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' },
+        'pt-BR': { OrderLockedError: 'Pedido {{orderId}} travado' },
+      };
+      errorI18n.use({ text: (key, locale) => translations[locale]?.[key] });
       const ask = async (): Promise<unknown> => {
         const client = await open('ada', { 'accept-language': 'pt-br' });
         const answer = await client.request('orders.one', { orderId: 13 });
@@ -508,7 +507,7 @@ export function wsSuite(
         });
         testMatch.like(await ask(), { error: { message: 'Pedido 13 travado' } });
       } finally {
-        errorTexts.$testReset();
+        errorI18n.$testReset();
         languagePolicy.$testReset();
       }
     });

@@ -1,4 +1,4 @@
-import { asl, callLanguage, errorTexts, HIDDEN_ERROR_NAME, toErrorResult } from '@leyyo/core';
+import { asl, callLanguage, errorI18n, HIDDEN_ERROR_NAME, toErrorResult } from '@leyyo/core';
 import type { WsAnswer } from '@leyyo/websocket';
 
 /** The answers Live gives itself, as the WebSocket server writes those of its handlers. */
@@ -17,7 +17,7 @@ class LiveAnswersImpl implements LiveAnswers {
     if (result.ok) {
       return { data: result.body };
     }
-    return errorTexts.source !== undefined && result.body.name !== HIDDEN_ERROR_NAME
+    return errorI18n.source !== undefined && result.body.name !== HIDDEN_ERROR_NAME
       ? { error: result.body, language: callLanguage.locale }
       : { error: result.body };
   }

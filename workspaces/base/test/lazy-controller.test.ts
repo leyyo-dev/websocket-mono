@@ -313,8 +313,8 @@ interface RecordedSocket {
 }
 
 /**
- * Registers the record of a `@Lazy()` controller, as `src/leyyo.lazy.gen.ts` does: `recorded` is
- * the type `leyyo gen` read from the class, `declared` the one the class has when it is imported
+ * Registers the record of a `@Lazy()` controller, as `src/leyyo/gen/lazy.ts` does: `recorded` is
+ * the type `leyyo extract` read from the class, `declared` the one the class has when it is imported
  * (they differ for a stale record). Every call gives a new FQN and type.
  */
 const recordedSocket = (declared?: string): RecordedSocket => {

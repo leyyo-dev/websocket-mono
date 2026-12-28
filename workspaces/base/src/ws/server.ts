@@ -24,7 +24,7 @@ import {
   developerWarnings,
   defineHost,
   errorHeaders,
-  errorTexts,
+  errorI18n,
   HandlerContext,
   type HandlerPlan,
   Injectable,
@@ -297,7 +297,7 @@ export interface WsLazyOptions {
 
 /**
  * A lazy controller, its class loaded on the first message of its types: declared with
- * `wsServer.lazy`, or a class of `@Lazy()` known by the record `leyyo gen` wrote of it.
+ * `wsServer.lazy`, or a class of `@Lazy()` known by the record `leyyo extract` wrote of it.
  */
 interface LazyController {
   readonly options: WsLazyOptions;
@@ -310,7 +310,7 @@ interface LazyController {
   isConnectionSecured: boolean;
 }
 
-/** The kind of the records of `@Lazy()` controllers (`lazyRecords.of`), as `leyyo gen` writes it. */
+/** The kind of the records of `@Lazy()` controllers (`lazyRecords.of`), as `leyyo extract` writes it. */
 const LAZY_KIND = 'ws-controller';
 
 /** A marker that marks nothing, until the server reports its endpoints. */
@@ -2090,7 +2090,7 @@ class WsServerImpl implements WsServer {
           {
             controller: record.fqn,
             file: record.file,
-            hint: 'A lazy controller is known by its FQN and routed its types once, so it has one declaration: the record leyyo gen wrote of its @Lazy() class, or wsServer.lazy.',
+            hint: 'A lazy controller is known by its FQN and routed its types once, so it has one declaration: the record leyyo extract wrote of its @Lazy() class, or wsServer.lazy.',
             fix: `Keep @Lazy() on the class and remove wsServer.lazy('${record.fqn}', { ... }), or the other way round.`,
           },
         );
@@ -2102,7 +2102,7 @@ class WsServerImpl implements WsServer {
 
   /**
    * A lazy controller from the record of its `@Lazy()` class: the types of its `@OnMessage`
-   * methods, as `leyyo gen` read them.
+   * methods, as `leyyo extract` read them.
    * @throws {DeveloperError} `leyyo.websocket.no-types` for a record without a type.
    */
   private _fromRecord(record: LazyRecord): LazyController {
@@ -2117,7 +2117,7 @@ class WsServerImpl implements WsServer {
           controller: record.fqn,
           file: record.file,
           hint: 'A lazy controller is routed at start the types of the @OnMessage methods its record lists, before its class is loaded; without one it would never run.',
-          fix: 'Give the class an @OnMessage method and run leyyo gen; never edit src/leyyo.lazy.gen.ts by hand.',
+          fix: 'Give the class an @OnMessage method and run leyyo extract; never edit src/leyyo/gen/lazy.ts by hand.',
         },
       );
     }
@@ -2132,7 +2132,7 @@ class WsServerImpl implements WsServer {
 
   /**
    * The declaration of a controller class in the shape of its record, so `lazyRecords.verify`
-   * compares the two: built by `lazyRecords.hostDataOf`, in the order of `leyyo gen`.
+   * compares the two: built by `lazyRecords.hostDataOf`, in the order of `leyyo extract`.
    */
   private _recordDataOf(cls: AnyClass): LazyHostData {
     return lazyRecords.hostDataOf(cls, { host: controllerDef, method: messageDef });
@@ -2509,7 +2509,7 @@ function answerOf(
 function withLanguage(answer: WsAnswer, call: AnswerLanguage): WsAnswer {
   const isNamed =
     'error' in answer
-      ? errorTexts.source !== undefined && answer.error.name !== HIDDEN_ERROR_NAME
+      ? errorI18n.source !== undefined && answer.error.name !== HIDDEN_ERROR_NAME
       : call.given !== undefined;
   return isNamed ? { ...answer, language: call.locale } : answer;
 }

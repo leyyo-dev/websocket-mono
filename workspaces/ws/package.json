@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-ws",
-  "version": "2.0.36",
+  "version": "2.0.37",
   "description": "The ws WebSocket server of the Leyyo platform: the ws library serves the message handlers of @leyyo/websocket",
   "keywords": [
     "leyyo",
@@ -41,7 +41,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -57,18 +57,18 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/server": "^2.0.124",
+    "@leyyo/core": "^2.0.321",
+    "@leyyo/server": "^2.0.170",
     "@leyyo/websocket": "^2.0.40"
   },
   "dependencies": {
     "ws": "^8.22.1"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/security": "^2.0.36",
-    "@leyyo/server": "^2.0.124",
-    "@leyyo/server-node": "^2.0.0",
+    "@leyyo/core": "^2.0.321",
+    "@leyyo/security": "^2.0.63",
+    "@leyyo/server": "^2.0.170",
+    "@leyyo/server-node": "^2.0.48",
     "@leyyo/websocket": "*",
     "@leyyo/websocket-testing": "*",
     "@types/ws": "^8.18.2"

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-pubsub",
-  "version": "2.0.23",
+  "version": "2.0.24",
   "description": "Carries the broadcasts and room messages of the Leyyo WebSocket server to every pod, over @leyyo/pubsub",
   "keywords": [
     "leyyo",
@@ -40,7 +40,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -56,17 +56,17 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/server": "^2.0.78",
+    "@leyyo/core": "^2.0.321",
+    "@leyyo/server": "^2.0.170",
     "@leyyo/websocket": "^2.0.0",
-    "@leyyo/pubsub": "^2.0.0"
+    "@leyyo/pubsub": "^2.0.84"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/pubsub": "^2.0.0",
-    "@leyyo/server": "^2.0.78",
+    "@leyyo/core": "^2.0.321",
+    "@leyyo/pubsub": "^2.0.84",
+    "@leyyo/server": "^2.0.170",
     "@leyyo/websocket": "*",
-    "@leyyo/http": "^2.0.0",
+    "@leyyo/http": "^2.0.75",
     "@leyyo/test": "^2.0.0",
     "vitest": "^5.0.5"
   }

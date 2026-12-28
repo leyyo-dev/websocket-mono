@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import {
   backgroundWork,
   callLanguage,
-  errorTexts,
+  errorI18n,
   logger,
   toErrorResult,
   type ProviderFactory,
@@ -273,7 +273,7 @@ export class WsLibProvider extends WsProvider<WebSocketServer> {
       send({
         type: 'error',
         data: toErrorResult(new InvalidMessageError()).body,
-        ...(errorTexts.source === undefined ? {} : { language: callLanguage.locale }),
+        ...(errorI18n.source === undefined ? {} : { language: callLanguage.locale }),
       });
       return undefined;
     }

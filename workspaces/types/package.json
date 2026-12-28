@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/websocket-types",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "Types of the Leyyo WebSocket server, for Node.js and front ends alike: the message contract of a service, and Live's http message and its answer, subscriptions, live events",
   "keywords": [
     "leyyo",
@@ -40,7 +40,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -56,6 +56,6 @@
     "x:type": "tsc --noEmit"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.168"
+    "@leyyo/core": "^2.0.321"
   }
 }
