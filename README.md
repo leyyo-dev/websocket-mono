@@ -18,6 +18,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Providers for WebSocket servers and persistent bidirectional connections._
+
 🟩 leyyo
 🟩 monorepo
 
