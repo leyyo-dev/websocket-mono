@@ -32,17 +32,15 @@ design is in `docs/design.md`.
 
 Workspaces (each versions on its own):
 
-- `workspaces/base`: `@leyyo/websocket`, the area, the handlers and the server (`x-be-component`).
-- `workspaces/testing`: `@leyyo/websocket-testing`, the shared provider tests on Vitest, a dev
-  dependency of tests only (`x-be-component`).
-- `workspaces/ws`: `@leyyo/websocket-ws`, the provider on the ws library (`x-be-component`).
-- `workspaces/socketio`: `@leyyo/websocket-socketio`, the provider on Socket.IO (`x-be-component`).
-- `workspaces/pubsub`: `@leyyo/websocket-pubsub`, the relay that carries broadcasts and room
-  messages to every pod over `@leyyo/pubsub` (`x-be-component`).
-- `workspaces/live`: `@leyyo/websocket-live`, Live: calls of the HTTP routes up through the
-  socket and record events down to the connections that subscribed (`x-be-component`).
-- `workspaces/types`: `@leyyo/websocket-types`, the types of Live for front ends, without runtime
-  code (`x-js-component`).
+| Workspace                                                                             | Package                                                                                | What it is                                                                                                                         |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| [base](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/base)         | [`@leyyo/websocket`](https://www.npmjs.com/package/@leyyo/websocket)                   | the area, the handlers and the server (`x-be-component`).                                                                          |
+| [testing](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/testing)   | [`@leyyo/websocket-testing`](https://www.npmjs.com/package/@leyyo/websocket-testing)   | the shared provider tests on Vitest, a dev dependency of tests only (`x-be-component`).                                            |
+| [ws](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/ws)             | [`@leyyo/websocket-ws`](https://www.npmjs.com/package/@leyyo/websocket-ws)             | the provider on the ws library (`x-be-component`).                                                                                 |
+| [socketio](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/socketio) | [`@leyyo/websocket-socketio`](https://www.npmjs.com/package/@leyyo/websocket-socketio) | the provider on Socket.IO (`x-be-component`).                                                                                      |
+| [pubsub](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/pubsub)     | [`@leyyo/websocket-pubsub`](https://www.npmjs.com/package/@leyyo/websocket-pubsub)     | the relay that carries broadcasts and room messages to every pod over `@leyyo/pubsub` (`x-be-component`).                          |
+| [live](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/live)         | [`@leyyo/websocket-live`](https://www.npmjs.com/package/@leyyo/websocket-live)         | Live: calls of the HTTP routes up through the socket and record events down to the connections that subscribed (`x-be-component`). |
+| [types](https://github.com/leyyo-dev/websocket-mono/tree/main/workspaces/types)       | [`@leyyo/websocket-types`](https://www.npmjs.com/package/@leyyo/websocket-types)       | the types of Live for front ends, without runtime code (`x-js-component`).                                                         |
 
 ## Commands
 
