@@ -16,7 +16,8 @@ import {
   provider,
   type CallEndpoint,
 } from '@leyyo/core';
-import { testMatch, testTool } from '@leyyo/core/testing';
+import { testMatch } from '@leyyo/core/testing';
+import { MemoryHub } from '@leyyo/common-testing';
 import { httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import { OnMessage, WsController, wsServer } from '@leyyo/websocket';
@@ -118,8 +119,8 @@ describe('a hub attached after the start', () => {
     testMatch.same(loads, ['late.early']);
     testMatch.same(callEndpointTool.declared, []);
 
-    const central = testTool.transport();
-    hub.use(central);
+    const central = MemoryHub.create();
+    hub.use(central.transport());
     /** What the hub was told on a channel: the type of each endpoint, `path` for the path. */
     const told = (kind: 'declared' | 'observed'): string[] =>
       central.sent

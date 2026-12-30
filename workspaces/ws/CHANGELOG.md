@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-30)
+
+test: the hub tests run against MemoryHub of @leyyo/common-testing
+
 ## 2.0.37 (2026-12-28)
 
 errorI18n of the core (i18n-150); leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

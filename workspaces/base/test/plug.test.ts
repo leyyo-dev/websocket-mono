@@ -1,6 +1,7 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
+import { MemoryHub } from '@leyyo/common-testing';
 import {
   AUTH_CLAIMS,
   CALL_REQUEST,
@@ -210,7 +211,7 @@ describe('plugs and the close code of credentials', () => {
       ],
     });
     // The endpoints are kept only while the hub has a transport for them.
-    hub.use(testTool.transport());
+    hub.use(MemoryHub.create().transport());
     MemoryHttpProvider.create().attach();
     FakeWsProvider.create()
       .ws({ plugs: [plug] })
@@ -242,8 +243,8 @@ describe('plugs and the close code of credentials', () => {
       .attach();
     wsServer.mount({ controllers: [PlugSocket] });
     testMatch.same(callEndpointTool.declared, []);
-    const central = testTool.transport();
-    hub.use(central);
+    const central = MemoryHub.create();
+    hub.use(central.transport());
     const of = (channel: string): unknown[] =>
       central.sent
         .filter((s) => s.channel === channel)
@@ -274,8 +275,8 @@ describe('plugs and the close code of credentials', () => {
     FakeWsProvider.create().attach();
     wsServer.mount({ controllers: [PlugSocket] });
     await wsServer.close();
-    const central = testTool.transport();
-    hub.use(central);
+    const central = MemoryHub.create();
+    hub.use(central.transport());
     testMatch.same(central.sent, []);
     testMatch.same(callEndpointTool.declared, []);
     testMatch.same(

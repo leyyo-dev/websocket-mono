@@ -3,18 +3,20 @@ import { once } from 'node:events';
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { callEndpointTool, hub, provider } from '@leyyo/core';
-import { type SentEvent, testMatch, testTool } from '@leyyo/core/testing';
+import { type SentEvent, testMatch } from '@leyyo/core/testing';
+import { MemoryHub } from '@leyyo/common-testing';
 import { NodeHttpProvider } from '@leyyo/server-node';
 import { wsSuite } from '@leyyo/websocket-testing';
 import { SocketIoProvider } from '@leyyo/websocket-socketio';
 import { connect } from './client.ts';
 
-/** What the hub sends up, captured. */
-const sent: SentEvent[] = [];
+/** What the hub sends up. */
+const central = MemoryHub.create();
+const sent = central.sent as readonly SentEvent[];
 
 // Before the suite mounts the server, so its path is reported at once.
 beforeAll(() => {
-  hub.use(testTool.transport(sent));
+  hub.use(central.transport());
 });
 
 afterAll(async () => {
