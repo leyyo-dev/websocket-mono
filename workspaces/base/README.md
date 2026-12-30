@@ -420,6 +420,19 @@ closes the connections alone, but then the client connects again.
   its own; call it again (websocket-t270). The relay delivers at most once: a pod cut off from
   pub/sub at that moment keeps its connections until their credentials expire.
 
+**A revoked session or token.** When the central application revokes one (`revocations` of
+`@leyyo/security`, `SECURITY_CAN_REVOKE_FROM_HUB`), every pod closes the connections it opened
+(`WS_AUTH_CLOSE_CODE`, `credentials revoked`), so no push reaches it any more (websocket-t273). The
+connection knows its session from `caller.sessionId` and its token from the `jti` of the claims
+`@Authenticate` verified; a client that sent a new token in an `auth` message stays when only the
+old one is revoked (websocket-t275). No relay is needed: every pod hears the revocation itself.
+
+- One that is just opening, or whose handler runs, is closed after it (websocket-t274).
+- A connection without verified credentials has neither, and stays.
+- Revoking the grants of a user (`grants`) closes nothing: the next check loads them again.
+- An application that ends sessions itself reports them on every pod:
+  `revocationSignal.report({ kind: 'session', id })` of `@leyyo/core`.
+
 A relay (`relay` of `.ws(...)`) is started right after the handlers are mounted. One that cannot
 start (its pub/sub connection is down) does not stop the start: it is logged and tried again with
 a growing wait (1 s doubled up to 30 s, spread by ±20 % through `@leyyo/util-retry`, planned on `backgroundWork` of `@leyyo/core`; the stop of the application does not wait for a try of a relay it would only stop again) until it starts or the server closes, and meanwhile

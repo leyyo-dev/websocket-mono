@@ -51,6 +51,8 @@ import {
   propagation,
   provider,
   registry,
+  revocationSignal,
+  type RevokedCredential,
   setupError,
   stereotypes,
   toErrorResult,
@@ -369,6 +371,9 @@ interface RunningCall {
   abort(reason: BaseError): void;
 }
 
+/** What a connection belongs to, and ends with. */
+type EndKind = 'user' | RevokedCredential['kind'];
+
 class Connection implements WsConnection {
   /** What runs for it now: its calls end when the client goes away. */
   private readonly _calls = new Set<RunningCall>();
@@ -413,11 +418,15 @@ class Connection implements WsConnection {
    * knew one.
    */
   userId: string | undefined;
+  /** The session it was opened with (`caller.sessionId`), taken with the user. */
+  sessionId: string | undefined;
+  /** The token it was opened with, the `jti` of its last verified claims. */
+  tokenId: string | undefined;
   /**
-   * The users signed out while its handlers ran: one of them may still name such a user, whom it
-   * verified a moment before the sign-out. Kept only while something runs.
+   * The users signed out and the sessions and tokens revoked while its handlers ran (`endKey`): one
+   * of them may still name such a one, verified a moment before. Kept only while something runs.
    */
-  signedOut: Set<string> | undefined;
+  ended: Set<string> | undefined;
   /** Called when its last running message ended, while it is expiring. */
   onIdle: (() => void) | undefined;
   /**
@@ -1099,7 +1108,7 @@ class WsServerImpl implements WsServer {
             } finally {
               connection.inFlight -= 1;
               if (connection.inFlight === 0) {
-                connection.signedOut = undefined;
+                connection.ended = undefined;
                 connection.onIdle?.();
               }
             }
@@ -1712,33 +1721,67 @@ class WsServerImpl implements WsServer {
 
   /** Closes the connections of a user on this pod; how many. */
   private _disconnect(userId: string): number {
+    return this._endThose('user', userId, 'signed out');
+  }
+
+  /**
+   * Closes the connections of this pod whose session or token was revoked. The pods hear it each
+   * from who revoked it, so it does not go through the relay.
+   */
+  endRevoked({ kind, id }: RevokedCredential): void {
+    const closed = this._endThose(kind, id, 'credentials revoked');
+    if (closed > 0) {
+      log.info('connections of a revoked credential are closed', { kind, closed });
+    }
+  }
+
+  /** Closes the connections that belong to `id`; one whose handlers run is asked again after them. */
+  private _endThose(kind: EndKind, id: string, reason: string): number {
     let closed = 0;
     for (const connection of [...this._connections.values()]) {
       if (connection.isClosing) {
         continue;
       }
-      if (connection.userId === userId) {
-        connection.close(this._authCloseCode, 'signed out');
+      if (idOf(connection, kind) === id) {
+        connection.close(this._authCloseCode, reason);
         closed++;
       } else if (!connection.isReady || connection.inFlight > 0) {
-        (connection.signedOut ??= new Set()).add(userId);
+        (connection.ended ??= new Set()).add(endKey(kind, id));
       }
     }
     return closed;
   }
 
   /**
-   * Takes the user a handler of the connection knows; read in the context the handler ran in. One
-   * signed out while the handler ran closes the connection.
+   * Takes the user, the session and the token a handler of the connection knows; read in the
+   * context the handler ran in, with the claims it verified. One signed out or revoked while the
+   * handler ran closes the connection.
    */
-  private _identify(connection: Connection): void {
-    const userId = caller.userId;
-    if (userId === undefined) {
+  private _identify(
+    connection: Connection,
+    claims: Readonly<Record<string, unknown>> | undefined,
+  ): void {
+    connection.userId = caller.userId ?? connection.userId;
+    if (claims === undefined) {
+      connection.sessionId = caller.sessionId ?? connection.sessionId;
+    } else {
+      // New credentials replace the old ones, also when they name no session or token.
+      const { jti } = claims;
+      connection.sessionId = caller.sessionId;
+      connection.tokenId = typeof jti === 'string' ? jti : undefined;
+    }
+    const { ended } = connection;
+    if (ended === undefined || connection.isClosing) {
       return;
     }
-    connection.userId = userId;
-    if (connection.signedOut?.has(userId) === true && !connection.isClosing) {
+    const has = (kind: EndKind): boolean => {
+      const id = idOf(connection, kind);
+      return id !== undefined && ended.has(endKey(kind, id));
+    };
+    if (has('user')) {
       connection.close(this._authCloseCode, 'signed out');
+    } else if (has('session') || has('token')) {
+      connection.close(this._authCloseCode, 'credentials revoked');
     }
   }
 
@@ -1772,12 +1815,16 @@ class WsServerImpl implements WsServer {
   }
 
   /**
-   * Whether sends, broadcasts and room messages reach a connection: its connect handlers passed
-   * and, while the server requires it (`isAuthRequired`), it authenticated. Answers to its own
+   * Whether sends, broadcasts and room messages reach a connection: its connect handlers passed,
+   * this side is not closing it and, while the server requires it (`isAuthRequired`), it authenticated. Answers to its own
    * messages reach it either way.
    */
   private _canReceive(connection: Connection): boolean {
-    return connection.isReady && (!this._isAuthRequired || connection.isAuthenticated);
+    return (
+      connection.isReady &&
+      !connection.isClosing &&
+      (!this._isAuthRequired || connection.isAuthenticated)
+    );
   }
 
   /** Runs the connect handlers; the first error closes the connection (1008). */
@@ -1803,7 +1850,7 @@ class WsServerImpl implements WsServer {
         }
         claims = context?.find(AUTH_CLAIMS) ?? claims;
       }
-      this._identify(connection);
+      this._identify(connection, claims);
     });
     connection.isReady = !connection.isClosed && !connection.isClosing && isOpen;
     if (connection.isReady && claims !== undefined) {
@@ -1918,13 +1965,17 @@ class WsServerImpl implements WsServer {
           wsCall.set('event', message.type);
           callHandler.set('source', message.type);
           const local = localOf(connection);
+          const { request } = connection;
+          let context: HandlerContext | undefined;
           const done = await this._invoke(connection, handled.plan, message.data, (ctx) => {
             local(ctx);
+            context = ctx;
             read = asl.bind(readLanguage);
           });
-          if (done.ok) {
-            // A handler with a security check of its own knows a user the connection does not.
-            this._identify(connection);
+          if (done.ok && connection.request === request) {
+            // A handler with a security check of its own knows a user the connection does not. One
+            // that ran past a new `auth` knows the old credentials: the connection left them.
+            this._identify(connection, context?.find(AUTH_CLAIMS));
           }
           return done;
         });
@@ -2374,7 +2425,7 @@ class WsServerImpl implements WsServer {
     }
     connection.request = request;
     connection.isAuthenticated = true;
-    this._identify(connection);
+    this._identify(connection, claims);
     clearTimeout(connection.authTimer);
     connection.authTimer = undefined;
     this._expireAt(connection, expiryOf(claims));
@@ -2540,13 +2591,38 @@ function expiryOf(claims: Readonly<Record<string, unknown>> | undefined): number
   return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : undefined;
 }
 
+/** The id of a connection a sign-out or a revocation asks for. */
+function idOf(connection: Connection, kind: EndKind): string | undefined {
+  switch (kind) {
+    case 'user':
+      return connection.userId;
+    case 'session':
+      return connection.sessionId;
+    case 'token':
+      return connection.tokenId;
+  }
+}
+
+/** The key of one id in `Connection.ended`. */
+const endKey = (kind: EndKind, id: string): string => `${kind}:${id}`;
+
+const wsServerImpl = new WsServerImpl();
+
 /** The WebSocket side of the process. */
-export const wsServer: WsServer = new WsServerImpl();
+export const wsServer: WsServer = wsServerImpl;
 
 // `userSignOut.everywhere(userId)` cuts the connections last, once the sessions are gone. A process
 // that serves no WebSocket has none to cut.
 userSignOut.onSignOut('websocket-connections', (userId) => wsServer.disconnectUser(userId), {
   isLast: true,
+});
+
+// A session or a token the center revoked (`revocations` of `@leyyo/security`) ends its connections.
+revocationSignal.listen({
+  name: 'websocket-connections',
+  revoked: (credential) => {
+    wsServerImpl.endRevoked(credential);
+  },
 });
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.

@@ -603,6 +603,14 @@ during a rolling update its connections stay. The server reads the user from `ca
 the peer `@leyyo/caller`; rooms were not used for it, since a connection that joined none would
 silently stay open.
 
+**Revoked credentials** (2026-12-30, websocket-272). `@leyyo/websocket` and `@leyyo/security` do not
+know each other: security reports to `revocationSignal` of `@leyyo/core`, the server listens. It
+does not use the relay, as every pod hears the hub itself. A connection takes its session and token
+wherever it takes its user (connect, `auth`, a message with a check of its own), except from a
+message that ran past a new `auth`: it would bring the old token back, and a revocation of the new
+one would miss the connection. No grace for the running calls (`expiryGraceMs`), unlike the expiry:
+a revocation is meant to stop them.
+
 What arrives from the relay goes to browsers, so the server takes only a message of its own shape
 (2026-11-15): an object with only `type` (dotted kebab-case, not `error`, `ping`, `pong` or
 `auth`), `data` (plain JSON: null, booleans, finite numbers, text, lists, plain objects, at most

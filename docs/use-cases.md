@@ -791,6 +791,25 @@ the user of each connection from `caller.userId`.
 
 **websocket-u271** websocket-t267, websocket-t268, websocket-t269, websocket-t270
 
+## A stolen session stops getting live data (2026-12-30, todo websocket-272)
+
+**Situation.** Security finds a stolen session and revokes it in the central application. The next
+request is refused, but the page the thief has open keeps its WebSocket and goes on getting orders.
+
+**In NestJS.** A guard runs on incoming messages only. To cut the pushes the team keeps a map from
+session to socket on every pod, and a channel of its own to tell them.
+
+**What Leyyo offers.** The revocation closes the connections of that session, or of that one token,
+on every pod. The other devices of the user stay.
+
+**What it brings.**
+
+- Nothing to write: `@Authenticate` on the connect handler or an `auth` message is enough.
+- A connection that is opening at that moment is closed too.
+- A client that renewed its token is not cut because of the old one.
+
+**websocket-u278** websocket-t273, websocket-t274, websocket-t275, websocket-t276, websocket-t277
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story

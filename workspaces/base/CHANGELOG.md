@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.64 (2026-12-30)
+
+websocket: the connections of a revoked session or token close, on every pod (websocket-272)
+
 ## 2.0.63 (2026-12-30)
 
 test: the hub tests run against MemoryHub of @leyyo/common-testing
